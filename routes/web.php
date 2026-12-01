@@ -26,6 +26,8 @@ Route::post('/appointments/public-store', [AppointmentController::class, 'public
 Route::get('/login', fn () => Inertia::render('Auth/Login'))->name('login');
 // Public availability check (used by Landing page)
 Route::get('/slots/check', [DentistAvailabilityController::class, 'checkAvailability'])->name('slots.check');
+Route::get('/slots/availability', [DentistAvailabilityController::class, 'monthAvailability'])->name('slots.availability');
+Route::get('/slots/times', [DentistAvailabilityController::class, 'timeSlots'])->name('slots.times');
 
 /*
 |--------------------------------------------------------------------------

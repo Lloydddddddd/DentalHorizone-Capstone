@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
+use App\Models\DentistAvailability;
 use App\Models\Patient;
 use App\Models\Service;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB; 
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 
 class AppointmentController extends Controller
@@ -229,26 +231,23 @@ class AppointmentController extends Controller
 
         $validated['balance'] = ($validated['debit'] ?? 0) - ($validated['credit'] ?? 0);
 
-        // Only check exact time conflict when a next_appointment is actually provided
-        if (!empty($validated['next_appointment'])) {
-            $conflict = Appointment::whereIn('visit_status', ['pending', 'confirmed'])
-                ->where('next_appointment', $validated['next_appointment'])
-                ->exists();
+        // The slot an appointment occupies is its next appointment, falling
+        // back to its date of visit. Validate future slots against the same
+        // availability data as the public booking page. Past dates are exempt
+        // so staff can still back-fill visit history.
+        $hasNextAppointment = ! empty($validated['next_appointment']);
+        $scheduledAt  = $hasNextAppointment
+            ? Carbon::parse($validated['next_appointment'])
+            : Carbon::parse($validated['date_of_visit']);
+        $scheduleField = $hasNextAppointment ? 'next_appointment' : 'date_of_visit';
+        $totalDuration = $this->servicesDuration($validated['services']);
 
-            if ($conflict) {
+        if ($scheduledAt->isFuture()) {
+            if ($error = $this->scheduledSlotError($scheduledAt, null, null, $hasNextAppointment, $totalDuration)) {
                 return redirect()->back()->withErrors([
-                    'next_appointment' => 'This time slot is already taken. Please choose another.',
+                    $scheduleField => $error,
                 ])->withInput();
             }
-        }
-
-        // Daily capacity check (uses next_appointment if set, otherwise date_of_visit)
-        $dateToCheck = $validated['next_appointment'] ?? $validated['date_of_visit'] ?? null;
-
-        if ($dateToCheck && !$this->hasAvailableSlotOnDate($dateToCheck)) {
-            return redirect()->back()->withErrors([
-                'date_of_visit' => 'This day has no remaining slots.',
-            ])->withInput();
         }
 
         $appointment = Appointment::create([
@@ -322,83 +321,136 @@ class AppointmentController extends Controller
             'note'           => 'nullable|string|max:500',
         ]);
 
-        // 1. Exact time conflict (keep your existing logic)
-        $conflict = Appointment::where('next_appointment', $validated['next_appointment'])
-            ->whereIn('visit_status', ['pending', 'confirmed'])
-            ->exists();
+        $appointmentAt = Carbon::createFromFormat('Y-m-d\TH:i', $validated['next_appointment'])->seconds(0);
+        $dateKey       = $appointmentAt->toDateString();
+        $timeKey       = $appointmentAt->format('H:i');
 
-        if ($conflict) {
-            return redirect()->back()->withErrors([
-                'next_appointment' => 'This time slot is already taken. Please choose another.',
-            ])->withInput();
+        if ($appointmentAt->lte(Carbon::now())) {
+            throw ValidationException::withMessages([
+                'next_appointment' => 'Please choose a future appointment date and time.',
+            ]);
         }
 
-        // 2. Daily capacity check (NEW)
-        if (!$this->hasAvailableSlotOnDate($validated['next_appointment'])) {
-            return redirect()->back()->withErrors([
-                'next_appointment' => 'Sorry, this day is fully booked or not available. Please choose another date.',
-            ])->withInput();
-        }
+        // Multiple services are performed in one continuous visit, so the
+        // booking reserves the sum of their durations.
+        $serviceIds = collect($validated['services'])
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
 
-        $patient = Patient::updateOrCreate(
-            ['email' => $validated['email']],
-            [
-                'patient_name' => $validated['patient_name'],
-                'telephone'    => $validated['telephone'] ?? null,
-                'age'          => $validated['age'],
-                'occupation'   => $validated['occupation'] ?? null,
-                'address'      => $validated['address'] ?? null,
-            ]
+        $selectedServices = Service::whereIn('id', $serviceIds)->get();
+        $totalDuration = (int) $selectedServices->sum(
+            fn (Service $service) => $service->effectiveDuration()
         );
 
-        $appointment = Appointment::create([
-            'patient_id'     => $patient->id,
-            'complaint'      => $validated['complaint'] ?? null,
-            'date_of_visit'  => null,
-            'next_appointment'=> $validated['next_appointment'],
-            'visit_status'   => 'pending',
-            'debit'          => 0,
-            'credit'         => 0,
-            'balance'        => 0,
-            'note'           => $validated['note'] ?? null,
-        ]);
-
-        foreach ($validated['services'] as $srvId) {
-            $appointment->services()->attach($srvId, [
-                'note'  => null 
-            ]);
+        if ($totalDuration <= 0) {
+            $totalDuration = Service::DEFAULT_DURATION_MINUTES;
         }
 
-        // BILLING FOR PUBLIC BOOKING
-        $subtotal = $appointment->services->sum('price');
-        if ($subtotal > 0) {
-            $billId = DB::table('bills')->insertGetId([
-                'patient_id' => $appointment->patient_id,
-                'appointment_id' => $appointment->id,
-                'subtotal' => $subtotal,
-                'discount' => 0,
-                'total_amount' => $subtotal,
-                'amount_paid' => 0,
-                'balance' => $subtotal,
-                'payment_status' => 'unpaid',
-                'billing_date' => now(),
-                'created_at' => now(),
-                'updated_at' => now(),
+        /**
+         * Lock this day's availability row so two patients cannot take the last
+         * slot (or the same time) at the same moment. All checks and the insert
+         * happen inside one transaction.
+         */
+        DB::transaction(function () use ($validated, $appointmentAt, $dateKey, $timeKey, $serviceIds, $totalDuration) {
+            $slot = DentistAvailability::whereDate('available_date', $dateKey)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $slot || $slot->is_closed) {
+                throw ValidationException::withMessages([
+                    'next_appointment' => 'Sorry, this day is fully booked or not available. Please choose another date.',
+                ]);
+            }
+
+            if (! $slot->isBookableTime($timeKey)) {
+                throw ValidationException::withMessages([
+                    'next_appointment' => 'Please choose one of the available appointment times.',
+                ]);
+            }
+
+            // Evaluate the request against the same duration-aware occupancy
+            // data the public calendar uses.
+            $intervals = DentistAvailability::occupiedIntervalsForDate($appointmentAt);
+
+            if (! $slot->hasAvailableSlot($intervals, $totalDuration)) {
+                throw ValidationException::withMessages([
+                    'next_appointment' => 'Sorry, this day is fully booked or your selected services do not fit. Please choose another date.',
+                ]);
+            }
+
+            $targetSlot = collect($slot->slotStates($intervals, $totalDuration))->firstWhere('time', $timeKey);
+
+            if (! $targetSlot || ! $targetSlot['available']) {
+                throw ValidationException::withMessages([
+                    'next_appointment' => 'This time slot no longer fits the selected services. Please choose another.',
+                ]);
+            }
+
+            // Reuse an existing patient with the same email, but never let a
+            // public booking overwrite the stored record. occupation/address
+            // are NOT NULL in the schema, so default them to empty strings.
+            $patient = Patient::firstOrCreate(
+                ['email' => $validated['email']],
+                [
+                    'patient_name' => $validated['patient_name'],
+                    'telephone'    => $validated['telephone'],
+                    'age'          => $validated['age'],
+                    'occupation'   => $validated['occupation'] ?? '',
+                    'address'      => $validated['address'] ?? '',
+                ]
+            );
+
+            $appointment = Appointment::create([
+                'patient_id'      => $patient->id,
+                'complaint'       => $validated['complaint'] ?? null,
+                'date_of_visit'   => null,
+                'next_appointment'=> $appointmentAt,
+                'visit_status'    => 'pending',
+                'debit'           => 0,
+                'credit'          => 0,
+                'balance'         => 0,
+                'note'            => $validated['note'] ?? null,
             ]);
 
-            foreach ($appointment->services as $service) {
-                DB::table('bill_items')->insert([
-                    'bill_id' => $billId,
-                    'service_id' => $service->id,
-                    'quantity' => 1,
-                    'unit_price' => $service->price,
-                    'subtotal' => $service->price,
-                    'teeth' => $service->pivot->teeth ?? null,
+            foreach ($serviceIds as $srvId) {
+                $appointment->services()->attach($srvId, [
+                    'note'  => null
+                ]);
+            }
+
+            // BILLING FOR PUBLIC BOOKING
+            $subtotal = $appointment->services->sum('price');
+            if ($subtotal > 0) {
+                $billId = DB::table('bills')->insertGetId([
+                    'patient_id' => $appointment->patient_id,
+                    'appointment_id' => $appointment->id,
+                    'subtotal' => $subtotal,
+                    'discount' => 0,
+                    'total_amount' => $subtotal,
+                    'amount_paid' => 0,
+                    'balance' => $subtotal,
+                    'payment_status' => 'unpaid',
+                    'billing_date' => now(),
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
+
+                foreach ($appointment->services as $service) {
+                    DB::table('bill_items')->insert([
+                        'bill_id' => $billId,
+                        'service_id' => $service->id,
+                        'quantity' => 1,
+                        'unit_price' => $service->price,
+                        'subtotal' => $service->price,
+                        'teeth' => $service->pivot->teeth ?? null,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
             }
-        }
+        });
 
         return redirect()->back()->with('success', 'Your appointment request has been submitted!');
     }
@@ -412,15 +464,27 @@ class AppointmentController extends Controller
 
         $appointment = Appointment::findOrFail($id);
 
-        $conflict = Appointment::where('id', '!=', $id)
-            ->whereIn('visit_status', ['pending', 'confirmed'])
-            ->where('next_appointment', $validated['next_appointment'])
-            ->exists();
+        $hasNextAppointment = ! empty($validated['next_appointment']);
+        $scheduledAt = $hasNextAppointment
+            ? Carbon::parse($validated['next_appointment'])
+            : Carbon::parse($validated['date_of_visit']);
+        $appointment->loadMissing('services');
+        $totalDuration = (int) $appointment->services->sum(
+            fn (Service $service) => $service->effectiveDuration()
+        );
 
-        if ($conflict) {
-            return response()->json([
-                'message' => 'This time slot is already taken. Please choose another.'
-            ], 422);
+        if ($totalDuration <= 0) {
+            $totalDuration = Service::DEFAULT_DURATION_MINUTES;
+        }
+
+        if ($scheduledAt->isFuture()) {
+            $rawOriginal = $appointment->getRawOriginal('next_appointment')
+                ?: $appointment->getRawOriginal('date_of_visit');
+            $originalAt  = $rawOriginal ? Carbon::parse($rawOriginal) : null;
+
+            if ($error = $this->scheduledSlotError($scheduledAt, $appointment->id, $originalAt, $hasNextAppointment, $totalDuration)) {
+                return response()->json(['message' => $error], 422);
+            }
         }
 
         $appointment->date_of_visit = $validated['date_of_visit'];
@@ -468,18 +532,27 @@ class AppointmentController extends Controller
 
         $validated['balance'] = ($validated['debit'] ?? 0) - ($validated['credit'] ?? 0);
 
-        $conflict = Appointment::where('id', '!=', $id)
-            ->whereIn('visit_status', ['pending', 'confirmed'])
-            ->where('next_appointment', $validated['next_appointment'])
-            ->exists();
+        $appointment = Appointment::findOrFail($id);
 
-        if ($conflict) {
-            return redirect()->back()->withErrors([
-                'next_appointment' => 'This time slot is already taken. Please choose another.',
-            ])->withInput();
+        $hasNextAppointment = ! empty($validated['next_appointment']);
+        $scheduledAt   = $hasNextAppointment
+            ? Carbon::parse($validated['next_appointment'])
+            : Carbon::parse($validated['date_of_visit']);
+        $scheduleField = $hasNextAppointment ? 'next_appointment' : 'date_of_visit';
+        $totalDuration = $this->servicesDuration($validated['services']);
+
+        if ($scheduledAt->isFuture()) {
+            $rawOriginal = $appointment->getRawOriginal('next_appointment')
+                ?: $appointment->getRawOriginal('date_of_visit');
+            $originalAt  = $rawOriginal ? Carbon::parse($rawOriginal) : null;
+
+            if ($error = $this->scheduledSlotError($scheduledAt, $appointment->id, $originalAt, $hasNextAppointment, $totalDuration)) {
+                return redirect()->back()->withErrors([
+                    $scheduleField => $error,
+                ])->withInput();
+            }
         }
 
-        $appointment = Appointment::findOrFail($id);
         $appointment->update([
             'complaint' => $validated['complaint'],
             'date_of_visit' => $validated['date_of_visit'],
@@ -536,23 +609,127 @@ class AppointmentController extends Controller
     public function destroy(string $id) {}
 
     /**
-     * Check if a given date still has available slots.
+     * Appointments that still occupy a time slot (anything not cancelled).
      */
-    protected function hasAvailableSlotOnDate(string $dateTime): bool
+    protected function activeAppointmentQuery()
     {
-        $date = \Carbon\Carbon::parse($dateTime)->toDateString();
+        return Appointment::query()->where(function ($query) {
+            $query->whereNull('visit_status')
+                  ->orWhereNotIn('visit_status', ['cancelled', 'Canceled', 'CANCELLED']);
+        });
+    }
 
-        $slot = \App\Models\DentistAvailability::whereDate('available_date', $date)->first();
+    /**
+     * Validate a future appointment time against the day's availability.
+     *
+     * Returns an error message when the slot cannot be used, or null when it
+     * is fine. Uses the same occupancy data as the public booking page so a
+     * staff edit can never double-book a time the public page considers taken.
+     *
+     * @param  Carbon       $at              The date/time being scheduled.
+     * @param  int|null     $ignoreId        Appointment being moved, excluded from conflicts.
+     * @param  Carbon|null  $ignoreDate      The appointment's current date, so moving
+     *                                        within an already-full day is still allowed.
+     * @param  bool         $requireSchedule Whether the time must be an admin-opened
+     *                                        bookable slot. False for date_of_visit
+     *                                        walk-in records, which only need to avoid
+     *                                        clashing with an existing booking.
+     * @param  int|null     $durationMinutes How long the visit occupies the dentist,
+     *                                        in minutes. Defaults to a single slot.
+     */
+    protected function scheduledSlotError(
+        Carbon $at,
+        ?int $ignoreId = null,
+        ?Carbon $ignoreDate = null,
+        bool $requireSchedule = true,
+        ?int $durationMinutes = null
+    ): ?string {
+        $dateKey = $at->toDateString();
+        $timeKey = $at->format('H:i');
 
-        // If no slot was set by admin for this day → not available
-        if (!$slot) {
-            return false;
+        $durationMinutes = (int) ($durationMinutes ?? 0);
+
+        if ($durationMinutes <= 0) {
+            $durationMinutes = DentistAvailability::SLOT_INTERVAL_MINUTES;
         }
 
-        if ($slot->is_closed) {
-            return false;
+        $startMinutes = ($at->hour * 60) + $at->minute;
+        $endMinutes   = $startMinutes + $durationMinutes;
+
+        $slot = $requireSchedule
+            ? DentistAvailability::whereDate('available_date', $dateKey)->first()
+            : null;
+
+        if ($requireSchedule && (! $slot || $slot->is_closed)) {
+            return 'Sorry, this day is not open for appointments. Please choose another date.';
         }
 
-        return $slot->remainingSlots() > 0;
+        if ($requireSchedule) {
+            if (! $slot->isBookableTime($timeKey)) {
+                return 'Please choose one of the available appointment times.';
+            }
+
+            [$closeHour, $closeMinute] = array_map('intval', explode(':', $slot->endTime()));
+            $closeMinutes = ($closeHour * 60) + $closeMinute;
+
+            if ($endMinutes > $closeMinutes) {
+                return 'The selected services do not fit before closing time. Please choose an earlier appointment.';
+            }
+        }
+
+        // Compare against the unified occupancy date (next_appointment, or the
+        // date of visit when there is no follow-up), using each appointment's
+        // full service block rather than just its start time.
+        $intervals = DentistAvailability::occupiedIntervalsForDate($at, $ignoreId);
+
+        if (DentistAvailability::intervalsOverlap($intervals, $startMinutes, $endMinutes)) {
+            return 'This time slot is already taken. Please choose another.';
+        }
+
+        if (! $requireSchedule) {
+            return null;
+        }
+
+        // Only re-check daily capacity when the appointment moves to a new day;
+        // otherwise an appointment kept on an already-full day would be rejected.
+        $movesIntoNewDay = ! $ignoreDate || ! $ignoreDate->isSameDay($at);
+
+        if ($movesIntoNewDay && max(0, $slot->capacity() - count($intervals)) <= 0) {
+            return 'Sorry, this day is fully booked. Please choose another date.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Total minutes occupied by the given services.
+     *
+     * Accepts both the public payload (`services` = [1, 2]) and the staff
+     * payload (`services` = [{ id: 1, ... }, ...]).
+     */
+    protected function servicesDuration(array $services): int
+    {
+        $ids = collect($services)
+            ->map(function ($service) {
+                if (is_array($service)) {
+                    return (int) ($service['id'] ?? 0);
+                }
+
+                return (int) $service;
+            })
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($ids)) {
+            return Service::DEFAULT_DURATION_MINUTES;
+        }
+
+        $total = (int) Service::whereIn('id', $ids)->get()->sum(
+            fn (Service $service) => $service->effectiveDuration()
+        );
+
+        return $total > 0 ? $total : Service::DEFAULT_DURATION_MINUTES;
     }
 }

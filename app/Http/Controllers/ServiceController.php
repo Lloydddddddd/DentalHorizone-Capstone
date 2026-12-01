@@ -20,32 +20,41 @@ class ServiceController extends Controller
 
     public function list()
     {
-        $services = Service::select('id', 'name', 'price')->get();
+        $services = Service::select('id', 'name', 'price', 'duration')->get();
+
         return response()->json(['services' => $services]);
     }
 
     public function store(Request $request)
     {
-        $request->validate([
-            'name' => 'required|string',
+        $validated = $request->validate([
+            'name'        => 'required|string|max:255',
             'description' => 'nullable|string',
-            'price' => 'required|string',
+            'price'       => 'required|string|max:255',
+            'duration'    => 'nullable|integer|min:5|max:480',
         ]);
 
-       Service::create($request->only('name', 'description', 'price'));
+        $validated['duration'] = $validated['duration']
+            ?? Service::DEFAULT_DURATION_MINUTES;
+
+        Service::create($validated);
 
         return redirect()->route('services.index');
     }
 
     public function update(Request $request, Service $service)
     {
-         $request->validate([
+        $validated = $request->validate([
             'name'        => 'required|string|max:255',
             'description' => 'nullable|string',
             'price'       => 'required|string|max:255',
+            'duration'    => 'nullable|integer|min:5|max:480',
         ]);
 
-        $service->update($request->only('name', 'description', 'price'));
+        $validated['duration'] = $validated['duration']
+            ?? $service->effectiveDuration();
+
+        $service->update($validated);
 
         return redirect()->route('services.index');
     }
@@ -53,6 +62,7 @@ class ServiceController extends Controller
     public function destroy(Service $service)
     {
         $service->delete();
+
         return redirect()->route('services.index');
     }
 }

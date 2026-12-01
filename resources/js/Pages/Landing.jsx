@@ -1,7 +1,8 @@
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Link, usePage, useForm } from "@inertiajs/react";
-import { ArrowRight, Check, X, Menu, MapPin, Phone } from "lucide-react";
+import { ArrowRight, Check, X, Menu, MapPin, Phone, ChevronDown } from "lucide-react";
 import html2canvas from "html2canvas";
+import AvailabilityCalendar from "@/Components/AvailabilityCalendar";
 
 export default function Landing() {
     const { services, flash, auth } = usePage().props;
@@ -10,11 +11,13 @@ export default function Landing() {
     // Receipt State
     const [showReceipt, setShowReceipt] = useState(false);
     const [submittedData, setSubmittedData] = useState(null);
+    const [calendarRefreshToken, setCalendarRefreshToken] = useState(0);
     const receiptRef = useRef(null);
 
-    // Slot availability state
-    const [slotInfo, setSlotInfo] = useState(null);
-    const [checkingSlot, setCheckingSlot] = useState(false);
+    // Services dropdown state
+    const [servicesOpen, setServicesOpen] = useState(false);
+    const servicesPickerRef = useRef(null);
+    const servicesTriggerRef = useRef(null);
 
     // Mobile menu state
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -32,42 +35,80 @@ export default function Landing() {
         note: "",
     });
 
-    // Check remaining slots for the selected date
-    const checkSlotAvailability = async (dateTimeValue) => {
-        if (!dateTimeValue) {
-            setSlotInfo(null);
-            return;
-        }
-
-        const dateOnly = dateTimeValue.split("T")[0];
-
-        setCheckingSlot(true);
-        try {
-            const res = await fetch(`/slots/check?date=${dateOnly}`);
-            const json = await res.json();
-            setSlotInfo(json);
-        } catch (err) {
-            setSlotInfo(null);
-        } finally {
-            setCheckingSlot(false);
-        }
+    const serviceMinutes = (service) => {
+        const minutes = Number(service?.duration);
+        return minutes > 0 ? minutes : 30;
     };
+
+    const selectedServices = services.filter((service) =>
+        data.services.some((id) => String(id) === String(service.id))
+    );
+    const totalDuration = selectedServices.reduce(
+        (sum, service) => sum + serviceMinutes(service),
+        0
+    );
+    const totalPrice = selectedServices.reduce(
+        (sum, service) => sum + Number(service.price || 0),
+        0
+    );
+    const selectionKey = [...data.services].map(String).sort().join(",");
+
+    const toggleService = (id) => {
+        const value = String(id);
+        const isSelected = data.services.some((selected) => String(selected) === value);
+        const nextServices = isSelected
+            ? data.services.filter((selected) => String(selected) !== value)
+            : [...data.services, value];
+
+        setData("services", nextServices);
+    };
+
+    // Close the services dropdown when clicking elsewhere or pressing Escape.
+    useEffect(() => {
+        if (!servicesOpen) return undefined;
+
+        const handleClick = (event) => {
+            if (!servicesPickerRef.current?.contains(event.target)) {
+                setServicesOpen(false);
+            }
+        };
+
+        const handleKey = (event) => {
+            if (event.key === "Escape") {
+                setServicesOpen(false);
+                servicesTriggerRef.current?.focus();
+            }
+        };
+
+        document.addEventListener("mousedown", handleClick);
+        document.addEventListener("keydown", handleKey);
+
+        return () => {
+            document.removeEventListener("mousedown", handleClick);
+            document.removeEventListener("keydown", handleKey);
+        };
+    }, [servicesOpen]);
 
     const submit = (e) => {
         e.preventDefault();
-        
-        const selectedServiceId = data.services[0];
-        const selectedService = services.find(s => String(s.id) === String(selectedServiceId));
+
+        const bookedServices = selectedServices.map((service) => ({
+            name: service.name,
+            price: Number(service.price || 0),
+            duration: serviceMinutes(service),
+        }));
 
         post(route("appointments.publicStore"), {
             onSuccess: () => {
                 setSubmittedData({
                     ...data,
-                    service_name: selectedService?.name || "Not specified"
+                    services: bookedServices,
+                    total_duration: totalDuration,
+                    total_price: totalPrice,
                 });
                 setShowReceipt(true);
                 reset();
-                setSlotInfo(null);
+                setCalendarRefreshToken((token) => token + 1);
                 window.scrollTo({ top: 0, behavior: "smooth" });
             },
         });
@@ -111,10 +152,21 @@ export default function Landing() {
         return d.toLocaleTimeString("en-US", { hour: 'numeric', minute: '2-digit' });
     };
 
-    // Disable submit when day is full / closed / not set
-    const isDayUnavailable =
-        slotInfo &&
-        (!slotInfo.exists || slotInfo.is_closed || slotInfo.remaining === 0);
+    const formatDuration = (minutes) => {
+        const total = Number(minutes) > 0 ? Number(minutes) : 30;
+        const hours = Math.floor(total / 60);
+        const rest = total % 60;
+
+        if (hours && rest) return `${hours} hr ${rest} min`;
+        if (hours) return `${hours} hr${hours === 1 ? "" : "s"}`;
+        return `${rest} min`;
+    };
+
+    const formatPrice = (amount) =>
+        `₱${Number(amount || 0).toLocaleString("en-PH", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        })}`;
 
     return (
         <div className="flex min-h-screen flex-col bg-white font-sans text-slate-900 selection:bg-orange-500/30">
@@ -240,7 +292,7 @@ export default function Landing() {
                 {/* ── SERVICES SECTION ───────────────────────────────────── */}
                 <section id="services" className="bg-[#f8fafc] py-16 sm:py-24">
                     <div className="mx-auto max-w-4xl px-4 sm:px-6">
-                        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 sm:gap-6 mb-8 sm:mb-12">
+                        <div className="mb-8 sm:mb-12">
                             <div>
                                 <p className="mb-3 sm:mb-4 flex items-center gap-2 sm:gap-3 text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-orange-500">
                                     <span className="h-[2px] w-5 sm:w-6 bg-orange-500" />
@@ -250,14 +302,11 @@ export default function Landing() {
                                     Everything your smile needs.
                                 </h2>
                             </div>
-                            <button onClick={() => scrollTo("contact")} className="self-start md:self-auto text-[13px] sm:text-[14px] font-semibold text-clinic-navy flex items-center gap-2 hover:text-orange-500 transition pb-0 md:pb-2">
-                                View all treatments <ArrowRight className="h-4 w-4" />
-                            </button>
                         </div>
 
                         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
                             {services.length > 0 ? services.map((service, idx) => (
-                                <div key={service.id} className="group flex items-start sm:items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-6 last:border-0 hover:bg-slate-50 transition">
+                                <div key={service.id} className="flex items-start sm:items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-6 last:border-0 hover:bg-slate-50 transition">
                                     <div className="flex items-start sm:items-center gap-3 sm:gap-8 w-full">
                                         <span className="text-[12px] sm:text-[13px] font-bold text-orange-500 w-5 sm:w-6 shrink-0 pt-0.5 sm:pt-0">
                                             {String(idx + 1).padStart(2, '0')}
@@ -269,9 +318,6 @@ export default function Landing() {
                                             </p>
                                         </div>
                                     </div>
-                                    <button onClick={() => scrollTo("contact")} className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 transition group-hover:border-clinic-navy group-hover:bg-clinic-navy group-hover:text-white">
-                                        <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                                    </button>
                                 </div>
                             )) : (
                                 <div className="p-8 text-center text-slate-500">No services available at the moment.</div>
@@ -396,67 +442,138 @@ export default function Landing() {
                                     </div>
                                 </div>
 
-                                {/* Row 4: Date & Service */}
-                                <div className="grid md:grid-cols-2 gap-4 sm:gap-6">
-                                    <div>
-                                        <label className="mb-1.5 sm:mb-2 block text-[12px] sm:text-[13px] font-semibold text-slate-700">Preferred appointment date and time</label>
-                                        <input
-                                            type="datetime-local"
-                                            value={data.next_appointment}
-                                            onChange={(e) => {
-                                                setData("next_appointment", e.target.value);
-                                                checkSlotAvailability(e.target.value);
-                                            }}
-                                            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 sm:px-4 py-2.5 sm:py-3 text-[14px] sm:text-[15px] focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
-                                            required
-                                        />
-                                        <p className="mt-1.5 text-[10px] sm:text-[11px] text-slate-400">Choose an available date, hour, and minute.</p>
-
-                                        {/* Availability feedback */}
-                                        {checkingSlot && (
-                                            <p className="mt-1.5 text-[11px] sm:text-[12px] text-slate-400">Checking availability...</p>
+                                {/* Row 4: Services (multi-select dropdown) */}
+                                <div>
+                                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 sm:mb-2">
+                                        <label id="services-label" className="block text-[12px] sm:text-[13px] font-semibold text-slate-700">Select your services</label>
+                                        {selectedServices.length > 0 && (
+                                            <p className="text-[11px] sm:text-[12px] font-medium text-slate-500">
+                                                {selectedServices.length} selected · {formatDuration(totalDuration)} · {formatPrice(totalPrice)}
+                                            </p>
                                         )}
+                                    </div>
 
-                                        {!checkingSlot && slotInfo && (
-                                            <div className="mt-2">
-                                                {!slotInfo.exists || slotInfo.is_closed ? (
-                                                    <p className="text-[12px] sm:text-[13px] font-medium text-red-600">
-                                                        This day is not available for booking.
-                                                    </p>
-                                                ) : slotInfo.remaining === 0 ? (
-                                                    <p className="text-[12px] sm:text-[13px] font-medium text-red-600">
-                                                        Fully booked for this day.
-                                                    </p>
-                                                ) : (
-                                                    <p className="text-[12px] sm:text-[13px] font-medium text-emerald-600">
-                                                        {slotInfo.remaining} slot{slotInfo.remaining !== 1 ? "s" : ""} remaining out of {slotInfo.max_slots}
-                                                    </p>
+                                    <div className="relative" ref={servicesPickerRef}>
+                                        <button
+                                            type="button"
+                                            ref={servicesTriggerRef}
+                                            onClick={() => setServicesOpen((open) => !open)}
+                                            aria-haspopup="true"
+                                            aria-expanded={servicesOpen}
+                                            aria-labelledby="services-label"
+                                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 sm:px-4 py-2.5 sm:py-3 text-left text-[14px] sm:text-[15px] text-slate-700 transition hover:border-orange-200 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                                        >
+                                            <span className="min-w-0 truncate">
+                                                {selectedServices.length === 0
+                                                    ? "Choose one or more treatments"
+                                                    : selectedServices.length === 1
+                                                      ? selectedServices[0].name
+                                                      : `${selectedServices[0].name} +${selectedServices.length - 1} more`}
+                                            </span>
+                                            <ChevronDown
+                                                className={[
+                                                    "h-4 w-4 shrink-0 text-slate-400 transition-transform",
+                                                    servicesOpen ? "rotate-180" : "",
+                                                ].join(" ")}
+                                            />
+                                        </button>
+
+                                        {servicesOpen && (
+                                            <div
+                                                role="group"
+                                                aria-labelledby="services-label"
+                                                className="absolute z-30 mt-2 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl shadow-slate-900/10"
+                                            >
+                                                {services.length > 0 ? services.map((service) => {
+                                                    const checked = data.services.some((id) => String(id) === String(service.id));
+
+                                                    return (
+                                                        <label
+                                                            key={service.id}
+                                                            className={[
+                                                                "flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 transition",
+                                                                checked ? "bg-orange-50" : "hover:bg-slate-50",
+                                                            ].join(" ")}
+                                                        >
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={() => toggleService(service.id)}
+                                                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-orange-500 focus:ring-orange-500"
+                                                            />
+                                                            <span className="min-w-0 flex-1">
+                                                                <span className="block text-[13px] sm:text-[14px] font-semibold text-clinic-navy">
+                                                                    {service.name}
+                                                                </span>
+                                                                <span className="mt-0.5 block text-[11px] sm:text-[12px] text-slate-500">
+                                                                    {formatPrice(service.price)} · {formatDuration(serviceMinutes(service))}
+                                                                </span>
+                                                            </span>
+                                                            {checked && <Check className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />}
+                                                        </label>
+                                                    );
+                                                }) : (
+                                                    <p className="px-3 py-4 text-[12px] text-slate-500">No services available at the moment.</p>
                                                 )}
                                             </div>
                                         )}
 
-                                        {errors.next_appointment && (
-                                            <p className="mt-1 text-[12px] sm:text-[13px] text-red-600">{errors.next_appointment}</p>
-                                        )}
-                                    </div>
-                                    <div>
-                                        <label className="mb-1.5 sm:mb-2 block text-[12px] sm:text-[13px] font-semibold text-slate-700">Service</label>
-                                        <select
-                                            value={data.services[0] || ""}
-                                            onChange={(e) => setData("services", [e.target.value])}
-                                            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 sm:px-4 py-2.5 sm:py-3 text-[14px] sm:text-[15px] focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 appearance-none"
-                                            required
-                                        >
-                                            <option value="" disabled>Select a treatment</option>
-                                            {services.map((s) => (
-                                                <option key={s.id} value={s.id}>{s.name}</option>
+                                        {selectedServices.length > 0 && (
+                                        <div className="mt-2 flex flex-wrap gap-1.5">
+                                            {selectedServices.map((service) => (
+                                                <span
+                                                    key={service.id}
+                                                    className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-orange-50 py-1 pl-2.5 pr-1.5 text-[11px] sm:text-[12px] font-medium text-orange-700"
+                                                >
+                                                    {service.name}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleService(service.id)}
+                                                        aria-label={`Remove ${service.name}`}
+                                                        className="flex h-4 w-4 items-center justify-center rounded-full text-orange-500 transition hover:bg-orange-200 hover:text-orange-700"
+                                                    >
+                                                        <X className="h-3 w-3" />
+                                                    </button>
+                                                </span>
                                             ))}
-                                        </select>
-                                        {errors.services && (
-                                            <p className="mt-1 text-[12px] sm:text-[13px] text-red-600">{errors.services}</p>
+                                        </div>
                                         )}
                                     </div>
+
+                                    <p className="mt-1.5 text-[10px] sm:text-[11px] text-slate-400">
+                                        Pick one or more treatments. Your visit length is the combined duration.
+                                    </p>
+                                    {errors.services && (
+                                        <p className="mt-1 text-[12px] sm:text-[13px] text-red-600">{errors.services}</p>
+                                    )}
                                 </div>
+
+                                {/* Row 5: Date & time (duration-aware) */}
+                                <div>
+                                    <label className="mb-1.5 sm:mb-2 block text-[12px] sm:text-[13px] font-semibold text-slate-700">Preferred appointment date and time</label>
+                                    <AvailabilityCalendar
+                                        value={data.next_appointment}
+                                        onChange={(value) => setData("next_appointment", value)}
+                                        refreshToken={calendarRefreshToken}
+                                        duration={totalDuration}
+                                        selectionKey={selectionKey}
+                                    />
+                                    <p className="mt-1.5 text-[10px] sm:text-[11px] text-slate-400">
+                                        {selectedServices.length > 0
+                                            ? `Showing times that fit a ${formatDuration(totalDuration)} visit. Only dates opened by the clinic are selectable.`
+                                            : "Choose your services first so we can show times that fit. Only dates opened by the clinic are selectable."}
+                                    </p>
+
+                                    {errors.next_appointment && (
+                                        <p className="mt-1 text-[12px] sm:text-[13px] text-red-600">{errors.next_appointment}</p>
+                                    )}
+                                </div>
+
+                                {!data.next_appointment && (
+                                    <p className="text-[11px] sm:text-[12px] text-slate-500">
+                                        Choose an available date and time to continue.
+                                    </p>
+                                )}
 
                                 {/* Row 5: Note */}
                                 <div>
@@ -474,7 +591,7 @@ export default function Landing() {
                                     <p className="text-[11px] sm:text-[12px] text-slate-500 text-center md:text-left">By submitting, you agree to be contacted by our clinic team.</p>
                                     <button
                                         type="submit"
-                                        disabled={processing || isDayUnavailable}
+                                        disabled={processing || !data.next_appointment || selectedServices.length === 0}
                                         className="w-full md:w-auto flex items-center justify-center gap-2 rounded-lg bg-orange-500 px-6 sm:px-8 py-3 sm:py-3.5 text-[14px] sm:text-[15px] font-bold text-white transition hover:bg-orange-600 disabled:opacity-70 shadow-lg shadow-orange-500/30"
                                     >
                                         {processing ? "Requesting..." : "Request appointment"} <ArrowRight className="h-4 w-4" />
@@ -601,8 +718,31 @@ export default function Landing() {
                                     </div>
 
                                     <div className="sm:col-span-2 mt-2">
-                                        <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Service Requested</p>
-                                        <p className="font-semibold text-clinic-navy text-[14px] sm:text-[15px]">{submittedData.service_name}</p>
+                                        <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Services Requested</p>
+                                        <ul className="space-y-1">
+                                            {(submittedData.services || []).map((service, index) => (
+                                                <li key={`${service.name}-${index}`} className="flex items-baseline justify-between gap-3 text-[14px] sm:text-[15px] font-semibold text-clinic-navy">
+                                                    <span>{service.name}</span>
+                                                    <span className="shrink-0 text-[12px] sm:text-[13px] font-medium text-slate-500">
+                                                        {formatDuration(service.duration)} · {formatPrice(service.price)}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                            {(submittedData.services || []).length === 0 && (
+                                                <li className="text-[14px] font-semibold text-clinic-navy">Not specified</li>
+                                            )}
+                                        </ul>
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
+                                            <p className="text-[12px] sm:text-[13px] font-medium text-slate-600">
+                                                Total visit length: {formatDuration(submittedData.total_duration)}
+                                            </p>
+                                            <p className="text-[13px] sm:text-[14px] font-bold text-clinic-navy">
+                                                Estimated total: {formatPrice(submittedData.total_price)}
+                                            </p>
+                                        </div>
                                     </div>
 
                                     <div className="sm:col-span-2 mt-2">
