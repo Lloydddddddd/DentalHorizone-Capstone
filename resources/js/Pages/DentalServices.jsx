@@ -122,6 +122,9 @@ export default function DentalServices() {
                                         </p>
                                         <p className="mt-2 text-[15px] font-bold text-clinic-ink">
                                             ₱{Number(service.price).toLocaleString("en-PH")}
+                                            <span className="ml-2 text-[13px] font-medium text-slate-500">
+                                                · {Number(service.duration) > 0 ? `${Number(service.duration)} min` : "30 min (default)"}
+                                            </span>
                                         </p>
                                     </div>
 
@@ -180,6 +183,7 @@ function ServiceFormModal({ show, onClose, service }) {
         name: "",
         description: "",
         price: "",
+        duration: 30,
     });
     const [processing, setProcessing] = useState(false);
 
@@ -190,6 +194,7 @@ function ServiceFormModal({ show, onClose, service }) {
                 name: service?.name ?? "",
                 description: service?.description ?? "",
                 price: service?.price ?? "",
+                duration: Number(service?.duration) > 0 ? Number(service.duration) : 30,
             });
         }
     }, [show, service]);
@@ -298,6 +303,28 @@ function ServiceFormModal({ show, onClose, service }) {
                         />
                         <InputError
                             message={errors?.price}
+                            className="mt-1.5 text-[12px]"
+                        />
+                    </div>
+
+                    <div>
+                        <label className={labelClass}>Duration (minutes)</label>
+                        <TextInput
+                            variant="clinic"
+                            type="number"
+                            min="5"
+                            max="480"
+                            step="5"
+                            value={data.duration}
+                            onChange={(e) => setData("duration", e.target.value)}
+                            placeholder="30"
+                            disabled={processing}
+                        />
+                        <p className="mt-1.5 text-[12px] text-slate-500">
+                            Used to reserve enough time when patients book this service.
+                        </p>
+                        <InputError
+                            message={errors?.duration}
                             className="mt-1.5 text-[12px]"
                         />
                     </div>

@@ -9,6 +9,7 @@ const FILTERS = [
     { key: "open", label: "Open" },
     { key: "closed", label: "Closed" },
     { key: "full", label: "Full" },
+    { key: "ended", label: "Ended" },
 ];
 
 export default function Index({ slots = [], filters = {} }) {
@@ -25,7 +26,6 @@ export default function Index({ slots = [], filters = {} }) {
         max_slots: 10,
         start_time: "09:00",
         end_time: "17:00",
-        is_closed: false,
         notes: "",
     });
 
@@ -84,13 +84,35 @@ export default function Index({ slots = [], filters = {} }) {
         });
     };
 
+    // Mirrors DentistAvailability::SLOT_INTERVAL_MINUTES (30) so the hint
+    // matches what the server will actually generate.
+    const SLOT_INTERVAL_MINUTES = 30;
+
+    const countSlots = (start, end) => {
+        if (!start || !end) return 0;
+
+        const [sh, sm] = start.split(":").map(Number);
+        const [eh, em] = end.split(":").map(Number);
+        if ([sh, sm, eh, em].some(Number.isNaN)) return 0;
+
+        const startMinutes = sh * 60 + sm;
+        const endMinutes = eh * 60 + em;
+        if (endMinutes <= startMinutes) return 0;
+
+        return Math.ceil((endMinutes - startMinutes) / SLOT_INTERVAL_MINUTES);
+    };
+
+    const createSlotCount = countSlots(createForm.data.start_time, createForm.data.end_time);
+    const editSlotCount = countSlots(editForm.data.start_time, editForm.data.end_time);
+
     // Filter logic (mirrors Billing)
     const filteredSlots = slots.filter((slot) => {
         const matchesTab =
             activeTab === "all" ||
             (activeTab === "closed" && slot.is_closed) ||
-            (activeTab === "open" && !slot.is_closed && slot.remaining > 0) ||
-            (activeTab === "full" && !slot.is_closed && slot.remaining === 0);
+            (activeTab === "open" && slot.status === "open") ||
+            (activeTab === "full" && slot.status === "full") ||
+            (activeTab === "ended" && slot.status === "ended");
 
         const haystack = `${slot.available_date} ${slot.notes || ""}`.toLowerCase();
         const matchesSearch = haystack.includes(search.toLowerCase());
@@ -99,6 +121,20 @@ export default function Index({ slots = [], filters = {} }) {
 
     // Shared status pill (matches Billing's getStatusPill)
     const getStatusPill = (slot) => {
+        if (slot.status === "past") {
+            return (
+                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-500">
+                    Past
+                </span>
+            );
+        }
+        if (slot.status === "ended") {
+            return (
+                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-500">
+                    Ended
+                </span>
+            );
+        }
         if (slot.is_closed) {
             return (
                 <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-600">
@@ -241,6 +277,11 @@ export default function Index({ slots = [], filters = {} }) {
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
                                             {slot.max_slots}
+                                            {slot.capacity != null && slot.capacity < slot.max_slots && (
+                                                <p className="text-[11px] text-amber-600">
+                                                    only {slot.capacity} fit these hours
+                                                </p>
+                                            )}
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
                                             {slot.booked}
@@ -347,12 +388,22 @@ export default function Index({ slots = [], filters = {} }) {
                             <input
                                 type="number"
                                 min="1"
-                                max="100"
+                                max={createSlotCount > 0 ? createSlotCount : undefined}
                                 value={createForm.data.max_slots}
                                 onChange={(e) => createForm.setData("max_slots", e.target.value)}
                                 className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 required
                             />
+                            <p className="mt-1 text-[12px] text-slate-500">
+                                {createSlotCount > 0
+                                    ? `${createSlotCount} bookable time${createSlotCount === 1 ? "" : "s"} between the selected hours.`
+                                    : "Set the start and end time to see how many appointments fit."}
+                            </p>
+                            {createForm.errors.max_slots && (
+                                <p className="mt-1 text-[13px] text-red-600">
+                                    {createForm.errors.max_slots}
+                                </p>
+                            )}
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
@@ -366,6 +417,11 @@ export default function Index({ slots = [], filters = {} }) {
                                     onChange={(e) => createForm.setData("start_time", e.target.value)}
                                     className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 />
+                                {createForm.errors.start_time && (
+                                    <p className="mt-1 text-[13px] text-red-600">
+                                        {createForm.errors.start_time}
+                                    </p>
+                                )}
                             </div>
                             <div>
                                 <label className="mb-2 block text-[13px] font-semibold text-clinic-ink">
@@ -377,6 +433,11 @@ export default function Index({ slots = [], filters = {} }) {
                                     onChange={(e) => createForm.setData("end_time", e.target.value)}
                                     className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 />
+                                {createForm.errors.end_time && (
+                                    <p className="mt-1 text-[13px] text-red-600">
+                                        {createForm.errors.end_time}
+                                    </p>
+                                )}
                             </div>
                         </div>
 
@@ -391,17 +452,12 @@ export default function Index({ slots = [], filters = {} }) {
                                 placeholder="e.g. Half day only"
                                 className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                             />
+                            {createForm.errors.notes && (
+                                <p className="mt-1 text-[13px] text-red-600">
+                                    {createForm.errors.notes}
+                                </p>
+                            )}
                         </div>
-
-                        <label className="flex items-center gap-2 text-[14px] text-slate-600">
-                            <input
-                                type="checkbox"
-                                checked={createForm.data.is_closed}
-                                onChange={(e) => createForm.setData("is_closed", e.target.checked)}
-                                className="rounded border-clinic-line"
-                            />
-                            Mark this day as Closed
-                        </label>
                     </div>
 
                     <div className="flex items-center justify-end gap-3 border-t border-clinic-line bg-slate-50/60 px-8 py-5">
@@ -462,12 +518,23 @@ export default function Index({ slots = [], filters = {} }) {
                             <input
                                 type="number"
                                 min="1"
-                                max="100"
+                                max={editSlotCount > 0 ? editSlotCount : undefined}
                                 value={editForm.data.max_slots}
                                 onChange={(e) => editForm.setData("max_slots", e.target.value)}
                                 className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 required
                             />
+                            <p className="mt-1 text-[12px] text-slate-500">
+                                {editSlotCount > 0
+                                    ? `${editSlotCount} bookable time${editSlotCount === 1 ? "" : "s"} between the selected hours.`
+                                    : "Set the start and end time to see how many appointments fit."}
+                                {editingSlot && editingSlot.booked > 0 && (
+                                    <>
+                                        {" "}
+                                        Already booked: {editingSlot.booked}.
+                                    </>
+                                )}
+                            </p>
                             {editForm.errors.max_slots && (
                                 <p className="mt-1 text-[13px] text-red-600">
                                     {editForm.errors.max_slots}
@@ -486,6 +553,11 @@ export default function Index({ slots = [], filters = {} }) {
                                     onChange={(e) => editForm.setData("start_time", e.target.value)}
                                     className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 />
+                                {editForm.errors.start_time && (
+                                    <p className="mt-1 text-[13px] text-red-600">
+                                        {editForm.errors.start_time}
+                                    </p>
+                                )}
                             </div>
                             <div>
                                 <label className="mb-2 block text-[13px] font-semibold text-clinic-ink">
@@ -497,6 +569,11 @@ export default function Index({ slots = [], filters = {} }) {
                                     onChange={(e) => editForm.setData("end_time", e.target.value)}
                                     className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 />
+                                {editForm.errors.end_time && (
+                                    <p className="mt-1 text-[13px] text-red-600">
+                                        {editForm.errors.end_time}
+                                    </p>
+                                )}
                             </div>
                         </div>
 
@@ -510,16 +587,26 @@ export default function Index({ slots = [], filters = {} }) {
                                 onChange={(e) => editForm.setData("notes", e.target.value)}
                                 className="w-full rounded-xl border border-clinic-line px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                             />
+                            {editForm.errors.notes && (
+                                <p className="mt-1 text-[13px] text-red-600">
+                                    {editForm.errors.notes}
+                                </p>
+                            )}
                         </div>
 
-                        <label className="flex items-center gap-2 text-[14px] text-slate-600">
+                        <label className="flex items-start gap-2 text-[14px] text-slate-600">
                             <input
                                 type="checkbox"
                                 checked={editForm.data.is_closed}
                                 onChange={(e) => editForm.setData("is_closed", e.target.checked)}
-                                className="rounded border-clinic-line"
+                                className="mt-0.5 rounded border-clinic-line"
                             />
-                            Mark this day as Closed
+                            <span>
+                                Close this day to new bookings
+                                <span className="mt-0.5 block text-[12px] text-slate-400">
+                                    Existing appointments are kept. Patients can no longer book this date.
+                                </span>
+                            </span>
                         </label>
                     </div>
 
