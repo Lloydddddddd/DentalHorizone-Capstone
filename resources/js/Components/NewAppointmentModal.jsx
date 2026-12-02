@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { CreditCard, Plus, Trash2, X } from "lucide-react";
 import Modal from "@/Components/Modal";
@@ -17,6 +17,24 @@ const STATUS_OPTIONS = [
 
 const EMPTY_SERVICE = { id: "", note: "", teeth: [] };
 
+/** Current local date/time in the format a datetime-local input expects. */
+function nowForDatetimeLocal() {
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+
+    return [
+        now.getFullYear(),
+        "-",
+        pad(now.getMonth() + 1),
+        "-",
+        pad(now.getDate()),
+        "T",
+        pad(now.getHours()),
+        ":",
+        pad(now.getMinutes()),
+    ].join("");
+}
+
 export default function NewAppointmentModal({
     show,
     onClose,
@@ -29,7 +47,7 @@ export default function NewAppointmentModal({
     const [servicesList, setServicesList] = useState([
         { ...EMPTY_SERVICE, teeth: [] },
     ]);
-    const [dateOfVisit, setDateOfVisit] = useState("");
+    const [dateOfVisit, setDateOfVisit] = useState(nowForDatetimeLocal);
     const [nextAppointment, setNextAppointment] = useState("");
     const [noNextAppointment, setNoNextAppointment] = useState(false);
     const [visitStatus, setVisitStatus] = useState("pending");
@@ -39,13 +57,17 @@ export default function NewAppointmentModal({
     const [processing, setProcessing] = useState(false);
     const [errors, setErrors] = useState({});
 
+    const formBodyRef = useRef(null);
+
     /* Reset on open */
     useEffect(() => {
         if (show) {
             setPatientId("");
             setComplaint("");
             setServicesList([{ ...EMPTY_SERVICE, teeth: [] }]);
-            setDateOfVisit("");
+            // Default to now so the form is valid even when the user only
+            // fills in the follow-up (next appointment) date.
+            setDateOfVisit(nowForDatetimeLocal());
             setNextAppointment("");
             setNoNextAppointment(false);
             setVisitStatus("pending");
@@ -136,9 +158,25 @@ export default function NewAppointmentModal({
             onError: (errs) => {
                 setErrors(errs);
                 setProcessing(false);
+                // Show the reason at the top so a rejected save never looks
+                // like the button simply did nothing.
+                requestAnimationFrame(() => {
+                    formBodyRef.current?.scrollTo({
+                        top: 0,
+                        behavior: "smooth",
+                    });
+                });
             },
         });
     };
+
+    const errorMessages = useMemo(
+        () =>
+            Object.values(errors)
+                .flatMap((value) => (Array.isArray(value) ? value : [value]))
+                .filter((value) => typeof value === "string" && value.length > 0),
+        [errors]
+    );
 
     const labelClass =
         "mb-2 block text-[13px] font-semibold text-clinic-ink";
@@ -172,9 +210,23 @@ export default function NewAppointmentModal({
 
             {/* Body */}
             <form
+                ref={formBodyRef}
                 onSubmit={submit}
                 className="max-h-[70vh] overflow-y-auto px-8 py-7"
             >
+                {errorMessages.length > 0 && (
+                    <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700">
+                        <p className="font-semibold">
+                            This appointment could not be saved:
+                        </p>
+                        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                            {errorMessages.map((message, index) => (
+                                <li key={index}>{message}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
                 {/* Appointment details */}
                 <div className="mb-5 flex items-center gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#fdf1e1] text-clinic-accent">

@@ -134,22 +134,38 @@ class AppointmentController extends Controller
         $balance = is_null($appt->balance) ? 0.0 : (float) $appt->balance;
 
         return [
-            'id'                   => $appt->id,
-            'patient_id'           => $appt->patient_id,
-            'complaint'            => $appt->complaint,
-            'date_of_visit'        => $rawDateOfVisit,
-            'next_appointment'     => $rawNextAppointment,
-            'next_appointment_raw' => $rawNextAppointment ?: $rawDateOfVisit,
-            'visit_status'         => $appt->visit_status,
-            'appointment_status'   => $appt->appointment_status ?? $appt->visit_status,
-            'note'                 => $appt->note,
-            'debit'                => (float) $appt->debit,
-            'credit'               => (float) $appt->credit,
-            'balance'              => $balance,
-            'patient_name'         => $appt->patient?->patient_name ?? '—',
-            'service'              => $serviceNames,
-            'fullComplaint'        => $appt->complaint,
-            'fullNote'             => $appt->note,
+            'id'                    => $appt->id,
+            'patient_id'            => $appt->patient_id,
+            'complaint'             => $appt->complaint,
+            'date_of_visit'         => $rawDateOfVisit,
+            'date_of_visit_raw'     => $rawDateOfVisit,
+            'date_of_visit_input'   => $rawDateOfVisit
+                ? Carbon::parse($rawDateOfVisit)->format('Y-m-d\TH:i')
+                : null,
+            'next_appointment'      => $rawNextAppointment,
+            'next_appointment_raw'  => $rawNextAppointment ?: $rawDateOfVisit,
+            'next_appointment_input' => $rawNextAppointment
+                ? Carbon::parse($rawNextAppointment)->format('Y-m-d\TH:i')
+                : null,
+            'visit_status'          => $appt->visit_status,
+            'appointment_status'    => $appt->appointment_status ?? $appt->visit_status,
+            'note'                  => $appt->note,
+            'debit'                 => (float) $appt->debit,
+            'credit'                => (float) $appt->credit,
+            'balance'               => $balance,
+            'patient_name'          => $appt->patient?->patient_name ?? '—',
+            'patient_phone'         => $appt->patient?->telephone,
+            'service'               => $serviceNames,
+            'services'              => $appt->services->map(fn (Service $service) => [
+                'id'               => $service->id,
+                'name'             => $service->name,
+                'price'            => (float) $service->price,
+                'duration_minutes' => $service->effectiveDuration(),
+                'note'             => $service->pivot?->note,
+                'teeth'            => $this->decodeTeeth($service->pivot?->teeth),
+            ])->values()->all(),
+            'fullComplaint'         => $appt->complaint,
+            'fullNote'              => $appt->note,
         ];
     }
 
@@ -302,6 +318,9 @@ class AppointmentController extends Controller
             }
         }
 
+        // A visit created already marked cancelled should not keep a balance.
+        $this->syncBillWithAppointmentStatus($appointment);
+
         return redirect()->route('appointments.index');
     }
 
@@ -450,6 +469,10 @@ class AppointmentController extends Controller
                     ]);
                 }
             }
+
+            // The bill is the source of truth for money, so mirror it back
+            // onto the appointment immediately after it is created.
+            $appointment->syncFinancialsFromBill();
         });
 
         return redirect()->back()->with('success', 'Your appointment request has been submitted!');
@@ -491,6 +514,8 @@ class AppointmentController extends Controller
         $appointment->next_appointment = $validated['next_appointment'] ?? $validated['date_of_visit'];
         $appointment->visit_status = 'rescheduled';
         $appointment->save();
+
+        $this->syncBillWithAppointmentStatus($appointment);
 
         return response()->json(['message' => 'Appointment rescheduled successfully']);
     }
@@ -577,6 +602,13 @@ class AppointmentController extends Controller
             })
         );
 
+        $appointment = $appointment->fresh();
+
+        // The admin just edited debit/credit/balance, so push those values
+        // into the bill first, then let the status sync void/restore it.
+        $appointment->syncBillFromFinancials();
+        $this->syncBillWithAppointmentStatus($appointment);
+
         return redirect()->route('appointments.index')->with('success', 'Appointment updated successfully.');
     }
 
@@ -595,11 +627,89 @@ class AppointmentController extends Controller
             ->all();
     }
 
+    /**
+     * Teeth are stored as a JSON string on the pivot; normalise that back to
+     * an integer array for the edit form.
+     */
+    protected function decodeTeeth($teeth): array
+    {
+        if (is_array($teeth)) {
+            return array_values(array_map('intval', $teeth));
+        }
+
+        if (is_string($teeth) && $teeth !== '') {
+            $decoded = json_decode($teeth, true);
+
+            return is_array($decoded)
+                ? array_values(array_map('intval', $decoded))
+                : [];
+        }
+
+        return [];
+    }
+
+    /**
+     * Keep the bill in step with the appointment status.
+     *
+     * Cancelled appointments have their bill voided (balance cleared and
+     * status set to "cancelled") while keeping the original amounts for
+     * logging. If the appointment is reactivated, the balance/status is
+     * recalculated from the stored amounts.
+     */
+    protected function syncBillWithAppointmentStatus(Appointment $appointment): void
+    {
+        $bills = DB::table('bills')
+            ->where('appointment_id', $appointment->id)
+            ->get();
+
+        if ($bills->isEmpty()) {
+            return;
+        }
+
+        $isCancelled = $appointment->visit_status === 'cancelled';
+
+        foreach ($bills as $bill) {
+            if ($isCancelled) {
+                DB::table('bills')->where('id', $bill->id)->update([
+                    'balance' => 0,
+                    'payment_status' => 'cancelled',
+                    'updated_at' => now(),
+                ]);
+
+                continue;
+            }
+
+            // Only reactivate bills that were voided by a cancellation.
+            if ($bill->payment_status !== 'cancelled') {
+                continue;
+            }
+
+            $total = (float) $bill->total_amount;
+            $paid = (float) $bill->amount_paid;
+            $balance = max(0, $total - $paid);
+            $status = $balance <= 0
+                ? 'paid'
+                : ($paid > 0 ? 'partial' : 'unpaid');
+
+            DB::table('bills')->where('id', $bill->id)->update([
+                'balance' => $balance,
+                'payment_status' => $status,
+                'updated_at' => now(),
+            ]);
+        }
+
+        // Mirror the resulting bill values back onto the appointment so both
+        // balance columns stay identical.
+        $appointment->syncFinancialsFromBill();
+    }
+
     public function cancel($id)
     {
         $appointment = Appointment::findOrFail($id);
         $appointment->visit_status = 'cancelled';
         $appointment->save();
+
+        $this->syncBillWithAppointmentStatus($appointment);
 
         return response()->json(['message' => 'Appointment cancelled successfully']);
     }

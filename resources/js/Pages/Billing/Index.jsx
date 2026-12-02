@@ -9,6 +9,7 @@ const FILTERS = [
     { key: "paid", label: "Paid" },
     { key: "partial", label: "Partial" },
     { key: "unpaid", label: "Unpaid" },
+    { key: "cancelled", label: "Cancelled" },
 ];
 
 export default function BillingIndex({ bills = [] }) {
@@ -29,9 +30,16 @@ export default function BillingIndex({ bills = [] }) {
     const [paymentMethod, setPaymentMethod] = useState("cash");
     const [processing, setProcessing] = useState(false);
 
+    // A cancelled appointment is always treated as cancelled for filtering,
+    // even if its bill status is stale.
+    const getBillStatus = (bill) => {
+        if (bill?.is_cancelled) return "cancelled";
+        return String(bill?.payment_status || "unpaid").toLowerCase();
+    };
+
     // Filter Logic
     const filteredBills = bills.filter(bill => {
-        const matchesTab = activeTab === "all" || bill.payment_status.toLowerCase() === activeTab;
+        const matchesTab = activeTab === "all" || getBillStatus(bill) === activeTab;
         const matchesSearch = bill.patient_name.toLowerCase().includes(search.toLowerCase());
         return matchesTab && matchesSearch;
     });
@@ -42,6 +50,7 @@ export default function BillingIndex({ bills = [] }) {
             paid: "bg-[#dcf2ec] text-[#1f7a63]",
             partial: "bg-[#fcefd7] text-[#a5620d]",
             unpaid: "bg-[#fbe5e5] text-[#c14848]",
+            cancelled: "bg-slate-100 text-slate-500",
         };
         return (
             <span className={`inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize ${styles[status] || styles.unpaid}`}>
@@ -169,6 +178,11 @@ export default function BillingIndex({ bills = [] }) {
                                         <td className="px-7 py-5">
                                             <p className="text-[15px] font-semibold text-clinic-ink">{bill.patient_name}</p>
                                             <p className="text-[13px] text-slate-500">{bill.service || "Consultation"}</p>
+                                            {bill.is_cancelled && (
+                                                <span className="mt-1.5 inline-flex rounded-full bg-[#fbe5e5] px-2.5 py-0.5 text-[11px] font-semibold text-[#c14848]">
+                                                    Cancelled appointment
+                                                </span>
+                                            )}
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
                                             {formatDate(bill.billing_date)}
@@ -184,11 +198,11 @@ export default function BillingIndex({ bills = [] }) {
                                         <td className="px-7 py-5 text-right text-[14px] text-slate-600">
                                             ₱{Number(bill.amount_paid).toLocaleString(undefined, {minimumFractionDigits: 2})}
                                         </td>
-                                        <td className={`px-7 py-5 text-right text-[14px] font-semibold ${bill.balance > 0 ? 'text-[#c14848]' : 'text-[#1f7a63]'}`}>
-                                            ₱{Number(bill.balance).toLocaleString(undefined, {minimumFractionDigits: 2})}
+                                        <td className={`px-7 py-5 text-right text-[14px] font-semibold ${(bill.is_cancelled ? 0 : bill.balance) > 0 ? 'text-[#c14848]' : 'text-[#1f7a63]'}`}>
+                                            ₱{Number(bill.is_cancelled ? 0 : bill.balance).toLocaleString(undefined, {minimumFractionDigits: 2})}
                                         </td>
                                         <td className="px-7 py-5 text-center">
-                                            {getStatusPill(bill.payment_status)}
+                                            {getStatusPill(getBillStatus(bill))}
                                         </td>
                                         <td className="px-7 py-5 text-center">
                                             <div className="flex items-center justify-center gap-2">
@@ -198,7 +212,7 @@ export default function BillingIndex({ bills = [] }) {
                                                 >
                                                     View <ChevronRight className="h-4 w-4" />
                                                 </button>
-                                                {bill.balance > 0 && (
+                                                {!bill.is_cancelled && bill.balance > 0 && (
                                                     <button
                                                         onClick={() => openPayment(bill)}
                                                         className="inline-flex items-center rounded-xl border border-orange-200 bg-[#fdf1e1] px-4 py-2 text-[13px] font-semibold text-[#a5620d] transition hover:bg-[#fcefd7]"
@@ -253,7 +267,14 @@ export default function BillingIndex({ bills = [] }) {
                                 <h3 className="text-[18px] font-semibold text-clinic-ink">{selectedBill.patient_name}</h3>
                                 <p className="text-[14px] text-slate-500">{selectedBill.service || "Consultation"}</p>
                             </div>
-                            {getStatusPill(selectedBill.payment_status)}
+                            <div className="flex items-center gap-2">
+                                {selectedBill.is_cancelled && (
+                                    <span className="inline-flex rounded-full bg-[#fbe5e5] px-3 py-1 text-[12px] font-semibold text-[#c14848]">
+                                        Cancelled appointment
+                                    </span>
+                                )}
+                                {getStatusPill(getBillStatus(selectedBill))}
+                            </div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-8 px-8 py-7">
@@ -352,9 +373,11 @@ export default function BillingIndex({ bills = [] }) {
                         </div>
 
                         <div className="mx-8 mb-4 rounded-xl bg-[#fdf1e1] p-4 flex justify-between items-center">
-                            <span className="text-[14px] font-semibold text-[#a5620d]">Balance due</span>
+                            <span className="text-[14px] font-semibold text-[#a5620d]">
+                                {selectedBill.is_cancelled ? "Bill voided — no balance due" : "Balance due"}
+                            </span>
                             <span className="text-[20px] font-bold text-[#a5620d]">
-                                ₱{Number(selectedBill.balance).toLocaleString(undefined, {minimumFractionDigits: 2})}
+                                ₱{Number(selectedBill.is_cancelled ? 0 : selectedBill.balance).toLocaleString(undefined, {minimumFractionDigits: 2})}
                             </span>
                         </div>
 
