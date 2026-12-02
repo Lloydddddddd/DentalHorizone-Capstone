@@ -8,10 +8,13 @@ import AppointmentsTable, {
 import NewAppointmentModal from "@/Components/NewAppointmentModal";
 import AddAppointmentPopup from "@/Components/AddAppointmentPopup";
 
-const FILTERS = [
-    { key: "all", label: "All" },
-    { key: "upcoming", label: "Upcoming" },
-    { key: "missed", label: "Missed" },
+const STATUS_FILTERS = [
+    { value: "", label: "All statuses" },
+    { value: "pending", label: "Pending" },
+    { value: "rescheduled", label: "Rescheduled" },
+    { value: "missed", label: "Missed" },
+    { value: "cancelled", label: "Cancelled" },
+    { value: "completed", label: "Completed" },
 ];
 
 export default function AppointmentsPage({
@@ -26,7 +29,9 @@ export default function AppointmentsPage({
     const safeFilters = filters || {};
     const stats = props?.appointmentStats ?? {};
     const [search, setSearch] = useState(safeFilters.search || "");
-    const [activeTab, setActiveTab] = useState(safeFilters.tab || "all");
+    const [statusFilter, setStatusFilter] = useState(
+        safeFilters.status || ""
+    );
 
     // Modal state
     const [showNew, setShowNew] = useState(false);
@@ -46,8 +51,7 @@ export default function AppointmentsPage({
         const t = setTimeout(() => {
             const params = {};
             if (search) params.search = search;
-            if (safeFilters.status) params.status = safeFilters.status;
-            if (activeTab !== "all") params.tab = activeTab;
+            if (statusFilter) params.status = statusFilter;
 
             router.get(route(routeName), params, {
                 preserveState: true,
@@ -57,12 +61,12 @@ export default function AppointmentsPage({
         return () => clearTimeout(t);
     }, [search]);
 
-    const switchTab = (tab) => {
-        setActiveTab(tab);
+    const handleStatusTabChange = (value) => {
+        setStatusFilter(value);
+
         const params = {};
         if (search) params.search = search;
-        if (safeFilters.status) params.status = safeFilters.status;
-        if (tab !== "all") params.tab = tab;
+        if (value) params.status = value;
 
         router.get(route(routeName), params, {
             preserveState: true,
@@ -132,21 +136,26 @@ export default function AppointmentsPage({
                             />
                         </div>
 
-                        <div className="inline-flex items-center gap-1 rounded-xl border border-clinic-line bg-slate-50 p-1">
-                            {FILTERS.map((f) => {
-                                const active = activeTab === f.key;
+                        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-clinic-line bg-slate-50 p-1">
+                            {STATUS_FILTERS.map((option) => {
+                                const active =
+                                    statusFilter === option.value;
                                 return (
                                     <button
-                                        key={f.key}
+                                        key={option.value || "all-status"}
                                         type="button"
-                                        onClick={() => switchTab(f.key)}
-                                        className={`rounded-lg px-4 py-1.5 text-[13px] font-semibold transition ${
+                                        onClick={() =>
+                                            handleStatusTabChange(
+                                                option.value
+                                            )
+                                        }
+                                        className={`rounded-lg px-3.5 py-1.5 text-[12px] font-semibold transition ${
                                             active
                                                 ? "bg-white text-clinic-ink shadow-sm"
                                                 : "text-slate-500 hover:text-clinic-ink"
                                         }`}
                                     >
-                                        {f.label}
+                                        {option.label}
                                     </button>
                                 );
                             })}
@@ -200,6 +209,7 @@ export default function AppointmentsPage({
                 <AddAppointmentPopup
                     mode="edit"
                     appointment={editingAppt}
+                    services={services}
                     onClose={() => setEditingAppt(null)}
                     onSaved={() => {
                         setEditingAppt(null);

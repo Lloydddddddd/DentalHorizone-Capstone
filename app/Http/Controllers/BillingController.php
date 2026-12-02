@@ -6,15 +6,22 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Carbon\Carbon;
+use App\Models\Appointment;
 
 class BillingController extends Controller
 {
     public function index()
     {
-        // Fetch all bills joined with the patient's name
+        // Fetch all bills joined with the patient's name and the linked
+        // appointment so cancelled visits can be filtered in the UI.
         $bills = DB::table('bills')
             ->join('patients', 'bills.patient_id', '=', 'patients.id')
-            ->select('bills.*', 'patients.patient_name')
+            ->leftJoin('appointments', 'bills.appointment_id', '=', 'appointments.id')
+            ->select(
+                'bills.*',
+                'patients.patient_name',
+                'appointments.visit_status as appointment_status'
+            )
             ->orderBy('bills.created_at', 'desc')
             ->get();
 
@@ -43,8 +50,15 @@ class BillingController extends Controller
 
             $mainService = $items->first()->name ?? 'Consultation';
 
+            $appointmentStatus = strtolower($bill->appointment_status ?? '');
+            $isCancelled = in_array($appointmentStatus, ['cancelled', 'canceled'], true)
+                || strtolower($bill->payment_status ?? '') === 'cancelled';
+
             return [
                 'id' => $bill->id,
+                'appointment_id' => $bill->appointment_id,
+                'appointment_status' => $bill->appointment_status,
+                'is_cancelled' => $isCancelled,
                 'patient_name' => $bill->patient_name,
                 'service' => $mainService,
                 'billing_date' => $bill->billing_date,
@@ -77,6 +91,21 @@ class BillingController extends Controller
 
         if (!$bill) {
             return back()->withErrors(['message' => 'Bill not found.']);
+        }
+
+        $appointmentStatus = strtolower(
+            DB::table('appointments')
+                ->where('id', $bill->appointment_id)
+                ->value('visit_status') ?? ''
+        );
+
+        if (
+            strtolower($bill->payment_status ?? '') === 'cancelled'
+            || in_array($appointmentStatus, ['cancelled', 'canceled'], true)
+        ) {
+            return back()->withErrors([
+                'message' => 'This bill belongs to a cancelled appointment and cannot receive payments.',
+            ]);
         }
 
         // Prevent overpayment
@@ -112,6 +141,23 @@ class BillingController extends Controller
             'payment_status' => $status,
             'updated_at' => Carbon::now(),
         ]);
+
+        // Mirror the payment onto the appointment so its balance matches the
+        // bill immediately.
+        $appointment = Appointment::find($bill->appointment_id);
+        if ($appointment) {
+            $appointment->syncFinancialsFromBill();
+
+            // A fully settled visit is finished, so move it out of the active
+            // list. Cancelled and already-missed visits keep their status.
+            $currentStatus = strtolower($appointment->visit_status ?? '');
+            $activeStatuses = ['pending', 'confirmed', 'rescheduled', ''];
+
+            if ($status === 'paid' && in_array($currentStatus, $activeStatuses, true)) {
+                $appointment->visit_status = 'completed';
+                $appointment->save();
+            }
+        }
 
         return redirect()->back()->with('success', 'Payment recorded successfully.');
     }

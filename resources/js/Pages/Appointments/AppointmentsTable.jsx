@@ -1,40 +1,106 @@
 import React, { useState } from "react";
-import { MoreHorizontal, X } from "lucide-react";
+import { router } from "@inertiajs/react";
+import axios from "axios";
+import { AlertTriangle, ChevronRight, MoreHorizontal, X } from "lucide-react";
 import Modal from "@/Components/Modal";
 import StatusPill from "@/Components/StatusPill";
+import Toast from "@/Components/Toast";
 import dayjs from "dayjs";
-import AppointmentsTableViewButtonModal from "@/Pages/Appointments/Components/AppointmentsTableViewModal";
+import RowAction from "@/Pages/Appointments/Components/RowAction";
 import AppointmentsTableRescheduleButton from "@/Pages/Appointments/Components/AppointmentsTableRescheduleModal";
+import { formatSchedule, formatPeso } from "@/utils/datetime";
 
 /* ── Cancel button ─────────────────────────────────────────────── */
-function CancelButton({ appointment }) {
-    const handleCancel = async () => {
-        if (!confirm(`Cancel appointment for ${appointment.patient_name}?`)) {
-            return;
-        }
-
-        try {
-            await axios.put(`/appointments/${appointment.id}/cancel`);
-            router.reload({ only: ["appointments", "appointmentStats"] });
-        } catch (error) {
-            console.error(error);
-            alert("Failed to cancel appointment.");
-        }
-    };
+function CancelButton({ appointment, onNotify }) {
+    const [open, setOpen] = useState(false);
+    const [processing, setProcessing] = useState(false);
 
     const status = (appointment.visit_status || "").toLowerCase();
-    if (status === "cancelled" || status === "canceled" || status === "completed") {
+    if (
+        status === "cancelled" ||
+        status === "canceled" ||
+        status === "completed"
+    ) {
         return null;
     }
 
+    const handleCancel = async () => {
+        setProcessing(true);
+
+        try {
+            await axios.put(`/appointments/${appointment.id}/cancel`);
+            setOpen(false);
+            onNotify?.({
+                type: "success",
+                message: `Appointment for ${appointment.patient_name} has been cancelled.`,
+            });
+            router.reload({
+                only: ["appointments", "appointmentStats"],
+                preserveState: true,
+                preserveScroll: true,
+            });
+        } catch (error) {
+            console.error(error);
+            onNotify?.({
+                type: "error",
+                message: "Failed to cancel appointment. Please try again.",
+            });
+        } finally {
+            setProcessing(false);
+        }
+    };
+
     return (
-        <button
-            type="button"
-            onClick={handleCancel}
-            className="text-red-600 hover:text-red-700 font-medium text-sm tracking-wide transition hover:underline hover:underline-offset-4"
-        >
-            Cancel
-        </button>
+        <>
+            <RowAction tone="cancel" onClick={() => setOpen(true)}>
+                Cancel
+            </RowAction>
+
+            <Modal
+                show={open}
+                onClose={() => !processing && setOpen(false)}
+                maxWidth="md"
+            >
+                <div className="px-8 py-7">
+                    <div className="flex items-start gap-4">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-500">
+                            <AlertTriangle className="h-5 w-5" />
+                        </span>
+                        <div>
+                            <h2 className="text-[18px] font-semibold text-clinic-ink">
+                                Cancel appointment?
+                            </h2>
+                            <p className="mt-1 text-[14px] text-slate-500">
+                                This will cancel the visit for{" "}
+                                <span className="font-semibold text-clinic-ink">
+                                    {appointment.patient_name}
+                                </span>{" "}
+                                and void the linked bill.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="mt-6 flex justify-end gap-3">
+                        <button
+                            type="button"
+                            onClick={() => setOpen(false)}
+                            disabled={processing}
+                            className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50 disabled:opacity-50"
+                        >
+                            Keep appointment
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleCancel}
+                            disabled={processing}
+                            className="rounded-xl bg-red-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
+                        >
+                            {processing ? "Cancelling..." : "Yes, cancel"}
+                        </button>
+                    </div>
+                </div>
+            </Modal>
+        </>
     );
 }
 
@@ -44,12 +110,12 @@ function CancelButton({ appointment }) {
 export default function AppointmentsTable({ appointments, onViewDetails, onEdit }) {
     const rows = Array.isArray(appointments)
         ? appointments
-        : (appointments?.data ?? []);
+        : appointments?.data ?? [];
 
     const [details, setDetails] = useState(null);
+    const [toast, setToast] = useState(null);
 
-    const handleRowClick = (appt) => {
-        // Prefer parent handler if provided, else use local modal
+    const handleView = (appt) => {
         if (onViewDetails) onViewDetails(appt);
         else setDetails(appt);
     };
@@ -99,10 +165,14 @@ export default function AppointmentsTable({ appointments, onViewDetails, onEdit 
                                     {appt.next_appointment_raw ? (
                                         <>
                                             <p className="font-semibold text-clinic-ink">
-                                                {dayjs(appt.next_appointment_raw).format("MMM D")}
+                                                {dayjs(
+                                                    appt.next_appointment_raw
+                                                ).format("MMM D")}
                                             </p>
                                             <p className="text-[12px] text-slate-400">
-                                                {dayjs(appt.next_appointment_raw).format("h:mm A")}
+                                                {dayjs(
+                                                    appt.next_appointment_raw
+                                                ).format("h:mm A")}
                                             </p>
                                         </>
                                     ) : (
@@ -115,27 +185,34 @@ export default function AppointmentsTable({ appointments, onViewDetails, onEdit 
                                 </td>
 
                                 <td className="px-7 py-5 text-center text-[14px] font-semibold text-clinic-ink">
-                                    ₱
-                                    {Number(appt.balance ?? 0).toLocaleString("en-PH", {
-                                        minimumFractionDigits: 2,
-                                    })}
+                                    {formatPeso(appt.balance)}
                                 </td>
 
                                 <td className="px-7 py-5 text-center">
-                                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-                                        <AppointmentsTableViewButtonModal appointment={appt} />
+                                    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+                                        <RowAction
+                                            tone="view"
+                                            onClick={() => handleView(appt)}
+                                        >
+                                            View
+                                            <ChevronRight className="h-4 w-4" />
+                                        </RowAction>
 
-                                        <AppointmentsTableRescheduleButton appointment={appt} />
+                                        <AppointmentsTableRescheduleButton
+                                            appointment={appt}
+                                        />
 
-                                        <CancelButton appointment={appt} />
+                                        <CancelButton
+                                            appointment={appt}
+                                            onNotify={setToast}
+                                        />
 
-                                        <button
-                                            type="button"
+                                        <RowAction
+                                            tone="edit"
                                             onClick={() => onEdit?.(appt)}
-                                            className="text-emerald-600 hover:text-emerald-700 font-medium text-sm tracking-wide transition hover:underline hover:underline-offset-4"
                                         >
                                             Edit
-                                        </button>
+                                        </RowAction>
                                     </div>
                                 </td>
                             </tr>
@@ -151,6 +228,12 @@ export default function AppointmentsTable({ appointments, onViewDetails, onEdit 
                     onClose={() => setDetails(null)}
                 />
             )}
+
+            <Toast
+                type={toast?.type}
+                message={toast?.message}
+                onClose={() => setToast(null)}
+            />
         </>
     );
 }
@@ -176,7 +259,8 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                                     Appointment details
                                 </h2>
                                 <p className="mt-1 text-[14px] text-slate-500">
-                                    Visit information for {appointment.patient_name}
+                                    Visit information for{" "}
+                                    {appointment.patient_name}
                                 </p>
                             </div>
                         </div>
@@ -193,31 +277,30 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                     {/* Body */}
                     <div className="px-8 py-7">
                         <div className="grid grid-cols-2 gap-x-8 gap-y-6">
-                            <Field label="Patient" value={appointment.patient_name} />
                             <Field
-                                label="Date of visit"
-                                value={
-                                    appointment.next_appointment_raw
-                                        ? dayjs(appointment.next_appointment_raw).format(
-                                              "MMM D, YYYY · h:mm A"
-                                          )
-                                        : "—"
-                                }
+                                label="Patient"
+                                value={appointment.patient_name}
+                            />
+                            <Field
+                                label="Contact number"
+                                value={appointment.patient_phone || "—"}
                             />
                         </div>
 
                         <div className="mt-6 grid grid-cols-2 gap-x-8 gap-y-6">
                             <Field
-                                label="Next appointment"
-                                value={
-                                    appointment.next_appointment_raw
-                                        ? dayjs(appointment.next_appointment_raw).format(
-                                              "MMM D, YYYY · h:mm A"
-                                          )
-                                        : "—"
-                                }
+                                label="Date of visit"
+                                value={formatSchedule(
+                                    appointment.date_of_visit_raw ||
+                                        appointment.date_of_visit
+                                )}
                             />
-                            <Field label="Service" value={appointment.service || "—"} />
+                            <Field
+                                label="Next appointment"
+                                value={formatSchedule(
+                                    appointment.next_appointment_raw
+                                )}
+                            />
                         </div>
 
                         <div className="mt-6 grid grid-cols-2 gap-x-8 gap-y-6">
@@ -227,7 +310,52 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                                     <StatusPill status={appointment.visit_status} />
                                 }
                             />
+                            <Field
+                                label="Service"
+                                value={appointment.service || "—"}
+                            />
                         </div>
+
+                        {Array.isArray(appointment.services) &&
+                            appointment.services.length > 0 && (
+                                <div className="mt-6">
+                                    <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+                                        Services
+                                    </p>
+                                    <div className="space-y-2">
+                                        {appointment.services.map((service, index) => (
+                                            <div
+                                                key={service.id ?? index}
+                                                className="flex items-start justify-between rounded-xl border border-clinic-line bg-slate-50/60 px-4 py-3"
+                                            >
+                                                <div>
+                                                    <p className="text-[14px] font-semibold text-clinic-ink">
+                                                        {service.name}
+                                                    </p>
+                                                    {service.note && (
+                                                        <p className="mt-0.5 text-[12px] text-slate-500">
+                                                            {service.note}
+                                                        </p>
+                                                    )}
+                                                    {Array.isArray(service.teeth) &&
+                                                        service.teeth.length >
+                                                            0 && (
+                                                            <p className="mt-0.5 text-[12px] text-slate-500">
+                                                                Teeth:{" "}
+                                                                {service.teeth.join(
+                                                                    ", "
+                                                                )}
+                                                            </p>
+                                                        )}
+                                                </div>
+                                                <p className="text-[14px] font-semibold text-clinic-ink">
+                                                    {formatPeso(service.price)}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                         <div className="my-7 border-t border-clinic-line" />
 
@@ -242,7 +370,11 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                             />
                             <Field
                                 label="Note"
-                                value={appointment.fullNote || appointment.note || "—"}
+                                value={
+                                    appointment.fullNote ||
+                                    appointment.note ||
+                                    "—"
+                                }
                             />
                         </div>
                     </div>
@@ -255,17 +387,17 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                         <div className="grid grid-cols-3 gap-8">
                             <Field
                                 label="Debit"
-                                value={`₱${Number(appointment.debit ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}
+                                value={formatPeso(appointment.debit)}
                                 valueClass="text-clinic-ink"
                             />
                             <Field
                                 label="Credit"
-                                value={`₱${Number(appointment.credit ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}
+                                value={formatPeso(appointment.credit)}
                                 valueClass="text-[#e98b2a]"
                             />
                             <Field
                                 label="Balance"
-                                value={`₱${Number(appointment.balance ?? 0).toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}
+                                value={formatPeso(appointment.balance)}
                                 valueClass="text-[#157a64]"
                             />
                         </div>
