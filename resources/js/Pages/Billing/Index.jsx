@@ -510,7 +510,9 @@ export default function BillingIndex({ bills = [] }) {
                             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-4">Payment Breakdown</p>
                             
                             <div className="space-y-4 text-[14px]">
-                                {selectedBill.items?.map((item, idx) => {
+                                {(selectedBill.items || [])
+                                    .filter((item) => !item.description)
+                                    .map((item, idx) => {
                                     const teeth = Array.isArray(item.teeth)
                                         ? [...item.teeth]
                                               .map(Number)
@@ -537,17 +539,7 @@ export default function BillingIndex({ bills = [] }) {
                                                             ? "Variable"
                                                             : "Fixed"}
                                                     </span>
-                                                    {item.description && (
-                                                        <span className="rounded-full bg-[#fdf1e1] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#a5620d]">
-                                                            Extra charge
-                                                        </span>
-                                                    )}
                                                 </span>
-                                                {item.description && (
-                                                    <p className="mt-1 text-[12px] text-slate-500">
-                                                        {item.description}
-                                                    </p>
-                                                )}
                                                 {teeth.length > 0 && (
                                                     <div className="mt-1 flex flex-wrap items-center gap-1">
                                                         <span className="text-[12px] text-slate-400">
@@ -570,6 +562,36 @@ export default function BillingIndex({ bills = [] }) {
                                         </div>
                                     );
                                 })}
+
+                                {selectedBill.items?.some((item) => item.description) && (
+                                    <div className="rounded-xl border border-[#f2e3c9] bg-[#fdf9f3] p-3.5">
+                                        <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#a5620d]">
+                                            Extra charges
+                                        </p>
+                                        <div className="space-y-2">
+                                            {selectedBill.items
+                                                .filter((item) => item.description)
+                                                .map((item, idx) => (
+                                                    <div
+                                                        key={`extra-${item.item_id ?? idx}`}
+                                                        className="flex justify-between gap-4"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <p className="text-[13px] font-medium text-clinic-ink">
+                                                                {item.description}
+                                                            </p>
+                                                            <p className="text-[11px] text-slate-400">
+                                                                {item.name}
+                                                            </p>
+                                                        </div>
+                                                        <span className="shrink-0 font-semibold text-clinic-ink">
+                                                            ₱{Number(item.subtotal ?? item.qty * item.unit_price).toLocaleString(undefined, {minimumFractionDigits: 2})}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="border-t border-dashed border-slate-200 my-2 pt-2"></div>
                                 
