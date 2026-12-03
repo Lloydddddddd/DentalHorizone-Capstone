@@ -11,6 +11,7 @@ use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\ReportController;
 use App\Models\Service;
 use App\Http\Controllers\DentistAvailabilityController;
 
@@ -79,7 +80,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::patch('/appointments/{id}/status', [AppointmentController::class, 'updateStatus'])->name('appointments.status');
 
     Route::get('/payments', fn () => Inertia::render('Payments/Index'))->name('payments.index');
-    Route::get('/reports', fn () => Inertia::render('Reports/Index'))->name('reports.index');
+
+    // Reports & Analytics
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+
     Route::get('/settings', fn () => Inertia::render('Settings/Index'))->name('settings.index');
 
     // Daily Slots Management (Admin)

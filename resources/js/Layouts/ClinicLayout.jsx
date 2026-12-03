@@ -30,7 +30,7 @@ export default function ClinicLayout({ children }) {
 
     return (
         <div
-            className="flex h-screen overflow-hidden bg-clinic-canvas text-clinic-ink"
+            className="flex h-screen overflow-hidden bg-clinic-canvas text-clinic-ink print:block print:h-auto print:overflow-visible print:bg-white"
             style={{ fontFamily: "'DM Sans', 'Geist Variable', system-ui, sans-serif" }}
         >
             <ClinicSidebar
@@ -40,9 +40,9 @@ export default function ClinicLayout({ children }) {
                 onCloseMobile={() => setMobileOpen(false)}
             />
 
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col print:block">
                 <ClinicTopbar onOpenMenu={() => setMobileOpen(true)} />
-                <main className="flex-1 overflow-y-auto">{children}</main>
+                <main className="flex-1 overflow-y-auto print:overflow-visible">{children}</main>
             </div>
         </div>
     );
