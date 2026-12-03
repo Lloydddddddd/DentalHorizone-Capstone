@@ -503,17 +503,17 @@ export default function BillingIndex({ bills = [] }) {
                                             {getStatusPill(getBillStatus(bill))}
                                         </td>
                                         <td className="px-7 py-5 text-center">
-                                            <div className="flex items-center justify-center gap-2">
+                                            <div className="flex min-w-max items-center justify-center gap-2">
                                                 <button
                                                     onClick={() => openView(bill)}
-                                                    className="inline-flex items-center gap-1.5 rounded-xl border border-clinic-line bg-white px-4 py-2 text-[13px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
+                                                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-clinic-line bg-white px-4 text-[13px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
                                                 >
                                                     View <ChevronRight className="h-4 w-4" />
                                                 </button>
                                                 {!bill.is_cancelled && bill.items?.length > 0 && (
                                                     <button
                                                         onClick={() => openAdjust(bill)}
-                                                        className="inline-flex items-center gap-1.5 rounded-xl border border-clinic-line bg-white px-4 py-2 text-[13px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
+                                                        className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-clinic-line bg-white px-4 text-[13px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
                                                     >
                                                         <Pencil className="h-3.5 w-3.5" />
                                                         Adjust bill
@@ -522,7 +522,7 @@ export default function BillingIndex({ bills = [] }) {
                                                 {!bill.is_cancelled && bill.balance > 0 && (
                                                     <button
                                                         onClick={() => openPayment(bill)}
-                                                        className="inline-flex items-center rounded-xl border border-orange-200 bg-[#fdf1e1] px-4 py-2 text-[13px] font-semibold text-[#a5620d] transition hover:bg-[#fcefd7]"
+                                                        className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-orange-200 bg-[#fdf1e1] px-4 text-[13px] font-semibold text-[#a5620d] transition hover:bg-[#fcefd7]"
                                                     >
                                                         Add payment
                                                     </button>
