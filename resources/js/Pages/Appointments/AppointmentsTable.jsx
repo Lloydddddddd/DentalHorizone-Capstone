@@ -1,7 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import axios from "axios";
-import { AlertTriangle, ChevronRight, MoreHorizontal, X } from "lucide-react";
+import {
+    AlertTriangle,
+    Check,
+    ChevronDown,
+    ChevronRight,
+    X,
+} from "lucide-react";
 import Modal from "@/Components/Modal";
 import StatusPill from "@/Components/StatusPill";
 import Toast from "@/Components/Toast";
@@ -9,6 +16,65 @@ import dayjs from "dayjs";
 import RowAction from "@/Pages/Appointments/Components/RowAction";
 import AppointmentsTableRescheduleButton from "@/Pages/Appointments/Components/AppointmentsTableRescheduleModal";
 import { formatSchedule, formatPeso } from "@/utils/datetime";
+
+const QUICK_STATUS_OPTIONS = [
+    { value: "pending", label: "Pending" },
+    { value: "rescheduled", label: "Rescheduled" },
+    { value: "missed", label: "Missed" },
+    { value: "completed", label: "Completed" },
+    { value: "cancelled", label: "Cancelled" },
+];
+
+const STATUS_LABELS = QUICK_STATUS_OPTIONS.reduce(
+    (labels, option) => ({ ...labels, [option.value]: option.label }),
+    {}
+);
+
+/* ── Shared cancel confirmation ────────────────────────────────── */
+function CancelConfirmModal({ appointment, show, processing, onClose, onConfirm }) {
+    return (
+        <Modal show={show} onClose={onClose} maxWidth="md">
+            <div className="px-8 py-7">
+                <div className="flex items-start gap-4">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-500">
+                        <AlertTriangle className="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h2 className="text-[18px] font-semibold text-clinic-ink">
+                            Cancel appointment?
+                        </h2>
+                        <p className="mt-1 text-[14px] text-slate-500">
+                            This will cancel the visit for{" "}
+                            <span className="font-semibold text-clinic-ink">
+                                {appointment.patient_name}
+                            </span>{" "}
+                            and void the linked bill.
+                        </p>
+                    </div>
+                </div>
+
+                <div className="mt-6 flex justify-end gap-3">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        disabled={processing}
+                        className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50 disabled:opacity-50"
+                    >
+                        Keep appointment
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onConfirm}
+                        disabled={processing}
+                        className="rounded-xl bg-red-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
+                    >
+                        {processing ? "Cancelling..." : "Yes, cancel"}
+                    </button>
+                </div>
+            </div>
+        </Modal>
+    );
+}
 
 /* ── Cancel button ─────────────────────────────────────────────── */
 function CancelButton({ appointment, onNotify }) {
@@ -56,50 +122,232 @@ function CancelButton({ appointment, onNotify }) {
                 Cancel
             </RowAction>
 
-            <Modal
+            <CancelConfirmModal
+                appointment={appointment}
                 show={open}
+                processing={processing}
                 onClose={() => !processing && setOpen(false)}
-                maxWidth="md"
-            >
-                <div className="px-8 py-7">
-                    <div className="flex items-start gap-4">
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-500">
-                            <AlertTriangle className="h-5 w-5" />
-                        </span>
-                        <div>
-                            <h2 className="text-[18px] font-semibold text-clinic-ink">
-                                Cancel appointment?
-                            </h2>
-                            <p className="mt-1 text-[14px] text-slate-500">
-                                This will cancel the visit for{" "}
-                                <span className="font-semibold text-clinic-ink">
-                                    {appointment.patient_name}
-                                </span>{" "}
-                                and void the linked bill.
-                            </p>
-                        </div>
-                    </div>
+                onConfirm={handleCancel}
+            />
+        </>
+    );
+}
 
-                    <div className="mt-6 flex justify-end gap-3">
-                        <button
-                            type="button"
-                            onClick={() => setOpen(false)}
-                            disabled={processing}
-                            className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50 disabled:opacity-50"
-                        >
-                            Keep appointment
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleCancel}
-                            disabled={processing}
-                            className="rounded-xl bg-red-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-60"
-                        >
-                            {processing ? "Cancelling..." : "Yes, cancel"}
-                        </button>
-                    </div>
-                </div>
-            </Modal>
+/* ── Clickable status menu ─────────────────────────────────────── */
+function StatusMenu({ appointment, onNotify }) {
+    const current = String(appointment.visit_status || "").toLowerCase();
+    const [open, setOpen] = useState(false);
+    const [coords, setCoords] = useState(null);
+    const [processing, setProcessing] = useState(false);
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const buttonRef = useRef(null);
+    const menuRef = useRef(null);
+
+    const positionMenu = () => {
+        const button = buttonRef.current;
+        if (!button) return;
+
+        const rect = button.getBoundingClientRect();
+        const width = 184;
+        const menuHeight = 236;
+        const openUp =
+            window.innerHeight - rect.bottom < menuHeight + 16 &&
+            rect.top > menuHeight + 16;
+
+        setCoords({
+            left: Math.min(
+                window.innerWidth - width - 8,
+                Math.max(8, rect.right - width)
+            ),
+            ...(openUp
+                ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
+                : { top: rect.bottom + 6 }),
+        });
+    };
+
+    const toggleMenu = () => {
+        if (open) {
+            setOpen(false);
+            return;
+        }
+
+        positionMenu();
+        setOpen(true);
+    };
+
+    useEffect(() => {
+        if (!open) return undefined;
+
+        const handlePointerDown = (event) => {
+            if (
+                menuRef.current?.contains(event.target) ||
+                buttonRef.current?.contains(event.target)
+            ) {
+                return;
+            }
+            setOpen(false);
+        };
+        const handleKeyDown = (event) => {
+            if (event.key === "Escape") setOpen(false);
+        };
+        const handleReflow = () => positionMenu();
+
+        document.addEventListener("mousedown", handlePointerDown);
+        document.addEventListener("keydown", handleKeyDown);
+        window.addEventListener("resize", handleReflow);
+        window.addEventListener("scroll", handleReflow, true);
+
+        return () => {
+            document.removeEventListener("mousedown", handlePointerDown);
+            document.removeEventListener("keydown", handleKeyDown);
+            window.removeEventListener("resize", handleReflow);
+            window.removeEventListener("scroll", handleReflow, true);
+        };
+    }, [open]);
+
+    const reloadTable = () => {
+        router.reload({
+            only: ["appointments", "appointmentStats"],
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const applyStatus = async (nextStatus) => {
+        if (nextStatus === current) {
+            setOpen(false);
+            return;
+        }
+
+        if (nextStatus === "cancelled") {
+            setOpen(false);
+            setConfirmOpen(true);
+            return;
+        }
+
+        setProcessing(true);
+
+        try {
+            await axios.patch(`/appointments/${appointment.id}/status`, {
+                visit_status: nextStatus,
+            });
+            setOpen(false);
+            onNotify?.({
+                type: "success",
+                message: `${appointment.patient_name} marked as ${
+                    STATUS_LABELS[nextStatus] ?? nextStatus
+                }.`,
+            });
+            reloadTable();
+        } catch (error) {
+            console.error(error);
+            onNotify?.({
+                type: "error",
+                message: "Failed to update status. Please try again.",
+            });
+        } finally {
+            setProcessing(false);
+        }
+    };
+
+    const confirmCancel = async () => {
+        setProcessing(true);
+
+        try {
+            await axios.patch(`/appointments/${appointment.id}/status`, {
+                visit_status: "cancelled",
+            });
+            setConfirmOpen(false);
+            onNotify?.({
+                type: "success",
+                message: `Appointment for ${appointment.patient_name} has been cancelled.`,
+            });
+            reloadTable();
+        } catch (error) {
+            console.error(error);
+            onNotify?.({
+                type: "error",
+                message: "Failed to cancel appointment. Please try again.",
+            });
+        } finally {
+            setProcessing(false);
+        }
+    };
+
+    return (
+        <>
+            <button
+                ref={buttonRef}
+                type="button"
+                onClick={toggleMenu}
+                disabled={processing}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                title="Change status"
+                className="group inline-flex items-center gap-1 rounded-full transition focus:outline-none focus-visible:ring-2 focus-visible:ring-clinic-blue/40 disabled:opacity-60"
+            >
+                <StatusPill
+                    status={appointment.visit_status}
+                    className="transition group-hover:brightness-95"
+                />
+                <ChevronDown
+                    className={`h-4 w-4 text-slate-400 transition ${
+                        open ? "rotate-180" : ""
+                    }`}
+                />
+            </button>
+
+            {open &&
+                coords &&
+                createPortal(
+                    <div
+                        ref={menuRef}
+                        role="menu"
+                        style={{
+                            position: "fixed",
+                            left: coords.left,
+                            top: coords.top,
+                            bottom: coords.bottom,
+                        }}
+                        className="z-[90] w-[184px] overflow-hidden rounded-xl border border-clinic-line bg-white p-1.5 shadow-xl"
+                    >
+                        <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+                            Set status
+                        </p>
+
+                        {QUICK_STATUS_OPTIONS.map((option) => {
+                            const active = option.value === current;
+
+                            return (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={active}
+                                    disabled={processing}
+                                    onClick={() => applyStatus(option.value)}
+                                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] font-semibold transition disabled:opacity-50 ${
+                                        option.value === "cancelled"
+                                            ? "text-[#c14848] hover:bg-red-50"
+                                            : "text-clinic-ink hover:bg-slate-50"
+                                    }`}
+                                >
+                                    {option.label}
+                                    {active && <Check className="h-3.5 w-3.5" />}
+                                </button>
+                            );
+                        })}
+                    </div>,
+                    document.body
+                )}
+
+            <CancelConfirmModal
+                appointment={appointment}
+                show={confirmOpen}
+                processing={processing}
+                onClose={() => !processing && setConfirmOpen(false)}
+                onConfirm={confirmCancel}
+            />
         </>
     );
 }
@@ -181,7 +429,10 @@ export default function AppointmentsTable({ appointments, onViewDetails, onEdit 
                                 </td>
 
                                 <td className="px-7 py-5 text-center">
-                                    <StatusPill status={appt.visit_status} />
+                                    <StatusMenu
+                                        appointment={appt}
+                                        onNotify={setToast}
+                                    />
                                 </td>
 
                                 <td className="px-7 py-5 text-center text-[14px] font-semibold text-clinic-ink">
@@ -298,7 +549,7 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                             <Field
                                 label="Next appointment"
                                 value={formatSchedule(
-                                    appointment.next_appointment_raw
+                                    appointment.next_appointment
                                 )}
                             />
                         </div>

@@ -510,8 +510,22 @@ class AppointmentController extends Controller
             }
         }
 
-        $appointment->date_of_visit = $validated['date_of_visit'];
-        $appointment->next_appointment = $validated['next_appointment'] ?? $validated['date_of_visit'];
+        $newAt = $validated['next_appointment'] ?? $validated['date_of_visit'];
+
+        // The record uses one of two fields as its scheduled slot:
+        //  - next_appointment when the patient booked a slot (date_of_visit is
+        //    the actual walk-in/first visit), or
+        //  - date_of_visit when there is no follow-up.
+        // Move only the field that is currently holding the schedule so a
+        // reschedule does not fabricate a "next appointment" that mirrors the
+        // visit time.
+        if (! empty($appointment->getRawOriginal('next_appointment'))) {
+            $appointment->next_appointment = $newAt;
+        } else {
+            $appointment->date_of_visit = $newAt;
+            $appointment->next_appointment = null;
+        }
+
         $appointment->visit_status = 'rescheduled';
         $appointment->save();
 
@@ -712,6 +726,28 @@ class AppointmentController extends Controller
         $this->syncBillWithAppointmentStatus($appointment);
 
         return response()->json(['message' => 'Appointment cancelled successfully']);
+    }
+
+    /**
+     * Quick status update used by the clickable status pill on the
+     * appointments table. Cancelling still voids/restores the linked bill
+     * through the same sync used by the dedicated cancel endpoint.
+     */
+    public function updateStatus(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'visit_status' => 'required|in:pending,rescheduled,missed,completed,cancelled',
+        ]);
+
+        $appointment = Appointment::findOrFail($id);
+        $appointment->visit_status = $validated['visit_status'];
+        $appointment->save();
+
+        $this->syncBillWithAppointmentStatus($appointment);
+
+        return response()->json([
+            'message' => 'Appointment status updated successfully',
+        ]);
     }
 
     public function create() {}

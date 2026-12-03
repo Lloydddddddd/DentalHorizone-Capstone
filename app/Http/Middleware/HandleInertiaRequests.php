@@ -35,6 +35,11 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
+            // Session flash messages used by page-level success/error banners.
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
+            ],
             // Badge on the sidebar's "Appointments" item. Only queried for signed-in users.
             'pendingAppointments' => fn () => $request->user()
                 ? DB::table('appointments')->where('visit_status', 'pending')->count()

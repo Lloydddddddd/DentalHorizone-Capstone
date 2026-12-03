@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { CalendarDays, ChevronLeft, ChevronRight, Home, Settings, Users, X, CreditCard, Clock } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Home, Settings, Users, X, CreditCard, Clock, BarChart3 } from 'lucide-react';
 
 function ToothIcon(props) {
     return (
@@ -42,6 +42,12 @@ const NAV = [
         isActive: (url) => url.startsWith('/billing'),
     },
     {
+        label: 'Reports',
+        href: '/reports',
+        icon: BarChart3,
+        isActive: (url) => url.startsWith('/reports'),
+    },
+    {
         label: 'Daily Slots',
         href: '/slots',
         icon: Clock,
@@ -63,7 +69,7 @@ export default function ClinicSidebar({ collapsed, onToggleCollapsed, mobileOpen
             )}
 
             <aside
-                className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col bg-clinic-navy text-white transition-all duration-200 lg:static lg:translate-x-0 ${
+                className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col bg-clinic-navy text-white transition-all duration-200 lg:static lg:translate-x-0 print:hidden ${
                     collapsed ? 'lg:w-[6rem]' : 'lg:w-72'
                 } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
             >

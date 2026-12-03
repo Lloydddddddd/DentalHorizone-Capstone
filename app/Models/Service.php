@@ -9,11 +9,25 @@ class Service extends Model
     /** Fallback when a service has no duration configured. */
     public const DEFAULT_DURATION_MINUTES = 30;
 
-    protected $fillable = ['name', 'description', 'price', 'duration'];
+    /** Price is locked during billing; only an admin can override it. */
+    public const PRICING_FIXED = 'fixed';
+
+    /** Price may be adjusted during billing to match the work performed. */
+    public const PRICING_VARIABLE = 'variable';
+
+    protected $fillable = ['name', 'description', 'price', 'duration', 'pricing_type'];
 
     protected $casts = [
         'duration' => 'integer',
     ];
+
+    /**
+     * Whether this service's price can be adjusted during billing.
+     */
+    public function isVariablePricing(): bool
+    {
+        return $this->pricing_type === self::PRICING_VARIABLE;
+    }
 
     public function appointments()
     {

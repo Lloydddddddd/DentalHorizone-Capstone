@@ -22,7 +22,7 @@ class Bill extends Model
 class BillItem extends Model
 {
     protected $fillable = [
-        'bill_id', 'service_id', 'quantity', 'unit_price', 'subtotal'
+        'bill_id', 'service_id', 'description', 'quantity', 'unit_price', 'subtotal'
     ];
 
     public function bill() { return $this->belongsTo(Bill::class); }

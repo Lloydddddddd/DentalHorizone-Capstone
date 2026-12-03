@@ -11,6 +11,7 @@ use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\ReportController;
 use App\Models\Service;
 use App\Http\Controllers\DentistAvailabilityController;
 
@@ -42,6 +43,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     //Billing
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
     Route::post('/billing/{bill}/pay', [BillingController::class, 'recordPayment'])->name('billing.pay');
+    Route::put('/billing/{bill}/items', [BillingController::class, 'updateItems'])->name('billing.items');
 
     // Profile
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -75,9 +77,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Reschedule & Cancel
     Route::put('/appointments/{id}/reschedule', [AppointmentController::class, 'reschedule'])->name('appointments.reschedule');
     Route::put('/appointments/{id}/cancel', [AppointmentController::class, 'cancel'])->name('appointments.cancel');
+    Route::patch('/appointments/{id}/status', [AppointmentController::class, 'updateStatus'])->name('appointments.status');
 
     Route::get('/payments', fn () => Inertia::render('Payments/Index'))->name('payments.index');
-    Route::get('/reports', fn () => Inertia::render('Reports/Index'))->name('reports.index');
+
+    // Reports & Analytics
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+
     Route::get('/settings', fn () => Inertia::render('Settings/Index'))->name('settings.index');
 
     // Daily Slots Management (Admin)

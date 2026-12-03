@@ -28,7 +28,7 @@ export default function ClinicTopbar({ onOpenMenu }) {
     const status = clinicStatus();
 
     return (
-        <header className="relative z-20 flex h-[92px] shrink-0 items-center justify-between border-b border-clinic-line bg-white px-5 lg:px-16">
+        <header className="relative z-20 flex h-[92px] shrink-0 items-center justify-between border-b border-clinic-line bg-white px-5 lg:px-16 print:hidden">
             <div className="flex items-center gap-3">
                 <button
                     type="button"
