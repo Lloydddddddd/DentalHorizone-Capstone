@@ -120,10 +120,21 @@ export default function DentalServices() {
                                         <p className="mt-1 truncate text-[14px] text-slate-500">
                                             {service.description || "No description"}
                                         </p>
-                                        <p className="mt-2 text-[15px] font-bold text-clinic-ink">
+                                        <p className="mt-2 flex flex-wrap items-center gap-2 text-[15px] font-bold text-clinic-ink">
                                             ₱{Number(service.price).toLocaleString("en-PH")}
-                                            <span className="ml-2 text-[13px] font-medium text-slate-500">
+                                            <span className="text-[13px] font-medium text-slate-500">
                                                 · {Number(service.duration) > 0 ? `${Number(service.duration)} min` : "30 min (default)"}
+                                            </span>
+                                            <span
+                                                className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                                    service.pricing_type === "variable"
+                                                        ? "bg-[#e6f6f2] text-[#1f7a63]"
+                                                        : "bg-[#eaf0fb] text-clinic-blue"
+                                                }`}
+                                            >
+                                                {service.pricing_type === "variable"
+                                                    ? "Variable price"
+                                                    : "Fixed price"}
                                             </span>
                                         </p>
                                     </div>
@@ -184,6 +195,7 @@ function ServiceFormModal({ show, onClose, service }) {
         description: "",
         price: "",
         duration: 30,
+        pricing_type: "fixed",
     });
     const [processing, setProcessing] = useState(false);
 
@@ -195,6 +207,7 @@ function ServiceFormModal({ show, onClose, service }) {
                 description: service?.description ?? "",
                 price: service?.price ?? "",
                 duration: Number(service?.duration) > 0 ? Number(service.duration) : 30,
+                pricing_type: service?.pricing_type === "variable" ? "variable" : "fixed",
             });
         }
     }, [show, service]);
@@ -303,6 +316,71 @@ function ServiceFormModal({ show, onClose, service }) {
                         />
                         <InputError
                             message={errors?.price}
+                            className="mt-1.5 text-[12px]"
+                        />
+                    </div>
+
+                    <div>
+                        <label className={labelClass}>Pricing type</label>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            {[
+                                {
+                                    value: "fixed",
+                                    title: "Fixed price",
+                                    description:
+                                        "Locked at this amount. Only an administrator can override it during billing.",
+                                },
+                                {
+                                    value: "variable",
+                                    title: "Variable price",
+                                    description:
+                                        "Can be adjusted during billing to match the actual service provided.",
+                                },
+                            ].map((option) => {
+                                const active =
+                                    data.pricing_type === option.value;
+
+                                return (
+                                    <button
+                                        key={option.value}
+                                        type="button"
+                                        onClick={() =>
+                                            setData(
+                                                "pricing_type",
+                                                option.value
+                                            )
+                                        }
+                                        disabled={processing}
+                                        aria-pressed={active}
+                                        className={`rounded-xl border px-4 py-3.5 text-left transition ${
+                                            active
+                                                ? "border-clinic-blue bg-[#eaf0fb] ring-2 ring-clinic-blue/15"
+                                                : "border-clinic-line bg-white hover:border-clinic-blue/60 hover:bg-slate-50"
+                                        } disabled:opacity-60`}
+                                    >
+                                        <span className="flex items-center gap-2 text-[14px] font-semibold text-clinic-ink">
+                                            <span
+                                                className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                                                    active
+                                                        ? "border-clinic-blue"
+                                                        : "border-slate-300"
+                                                }`}
+                                            >
+                                                {active && (
+                                                    <span className="h-2 w-2 rounded-full bg-clinic-blue" />
+                                                )}
+                                            </span>
+                                            {option.title}
+                                        </span>
+                                        <span className="mt-1.5 block pl-6 text-[12px] leading-relaxed text-slate-500">
+                                            {option.description}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <InputError
+                            message={errors?.pricing_type}
                             className="mt-1.5 text-[12px]"
                         />
                     </div>
