@@ -728,6 +728,28 @@ class AppointmentController extends Controller
         return response()->json(['message' => 'Appointment cancelled successfully']);
     }
 
+    /**
+     * Quick status update used by the clickable status pill on the
+     * appointments table. Cancelling still voids/restores the linked bill
+     * through the same sync used by the dedicated cancel endpoint.
+     */
+    public function updateStatus(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'visit_status' => 'required|in:pending,rescheduled,missed,completed,cancelled',
+        ]);
+
+        $appointment = Appointment::findOrFail($id);
+        $appointment->visit_status = $validated['visit_status'];
+        $appointment->save();
+
+        $this->syncBillWithAppointmentStatus($appointment);
+
+        return response()->json([
+            'message' => 'Appointment status updated successfully',
+        ]);
+    }
+
     public function create() {}
     public function show(string $id) {}
     public function destroy(string $id) {}

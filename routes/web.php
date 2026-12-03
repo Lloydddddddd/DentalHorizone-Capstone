@@ -76,6 +76,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Reschedule & Cancel
     Route::put('/appointments/{id}/reschedule', [AppointmentController::class, 'reschedule'])->name('appointments.reschedule');
     Route::put('/appointments/{id}/cancel', [AppointmentController::class, 'cancel'])->name('appointments.cancel');
+    Route::patch('/appointments/{id}/status', [AppointmentController::class, 'updateStatus'])->name('appointments.status');
 
     Route::get('/payments', fn () => Inertia::render('Payments/Index'))->name('payments.index');
     Route::get('/reports', fn () => Inertia::render('Reports/Index'))->name('reports.index');

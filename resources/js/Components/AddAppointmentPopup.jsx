@@ -11,7 +11,6 @@ import { toDatetimeLocal, nowForDatetimeLocal } from "@/utils/datetime";
 
 const STATUS_OPTIONS = [
     { value: "pending", label: "Pending" },
-    { value: "confirmed", label: "Confirmed" },
     { value: "rescheduled", label: "Rescheduled" },
     { value: "missed", label: "Missed" },
     { value: "completed", label: "Completed" },
