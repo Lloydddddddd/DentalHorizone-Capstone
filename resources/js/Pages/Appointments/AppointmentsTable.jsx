@@ -298,7 +298,7 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                             <Field
                                 label="Next appointment"
                                 value={formatSchedule(
-                                    appointment.next_appointment_raw
+                                    appointment.next_appointment
                                 )}
                             />
                         </div>

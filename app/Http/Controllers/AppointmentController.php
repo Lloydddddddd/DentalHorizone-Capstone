@@ -510,8 +510,22 @@ class AppointmentController extends Controller
             }
         }
 
-        $appointment->date_of_visit = $validated['date_of_visit'];
-        $appointment->next_appointment = $validated['next_appointment'] ?? $validated['date_of_visit'];
+        $newAt = $validated['next_appointment'] ?? $validated['date_of_visit'];
+
+        // The record uses one of two fields as its scheduled slot:
+        //  - next_appointment when the patient booked a slot (date_of_visit is
+        //    the actual walk-in/first visit), or
+        //  - date_of_visit when there is no follow-up.
+        // Move only the field that is currently holding the schedule so a
+        // reschedule does not fabricate a "next appointment" that mirrors the
+        // visit time.
+        if (! empty($appointment->getRawOriginal('next_appointment'))) {
+            $appointment->next_appointment = $newAt;
+        } else {
+            $appointment->date_of_visit = $newAt;
+            $appointment->next_appointment = null;
+        }
+
         $appointment->visit_status = 'rescheduled';
         $appointment->save();
 
