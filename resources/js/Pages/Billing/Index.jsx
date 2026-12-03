@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Head, router, usePage } from "@inertiajs/react";
-import { Search, ChevronRight, X, FileText, CreditCard, Pencil, Lock, AlertTriangle, Plus, Trash2 } from "lucide-react";
+import { Search, ChevronRight, X, FileText, CreditCard, Pencil, Lock, Plus, Trash2 } from "lucide-react";
 import ClinicLayout from "@/Layouts/ClinicLayout";
 import Modal from "@/Components/Modal";
 
@@ -15,7 +15,6 @@ const FILTERS = [
 export default function BillingIndex({ bills = [] }) {
     const { props } = usePage();
     const flash = props.flash || {};
-    const isAdmin = !!props.auth?.user?.is_admin;
 
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
@@ -38,7 +37,6 @@ export default function BillingIndex({ bills = [] }) {
     const [adjustItems, setAdjustItems] = useState([]);
     const [adjustError, setAdjustError] = useState(null);
     const [adjustProcessing, setAdjustProcessing] = useState(false);
-    const [showOverrideConfirm, setShowOverrideConfirm] = useState(false);
 
     // A cancelled appointment is always treated as cancelled for filtering,
     // even if its bill status is stale.
@@ -215,16 +213,15 @@ export default function BillingIndex({ bills = [] }) {
         setAdjustItems(
             (bill.items || []).map((item) => ({
                 id: item.item_id,
+                service_id: item.service_id,
                 name: item.name,
                 description: item.description || null,
                 qty: Number(item.qty) || 1,
                 pricing_type: item.pricing_type || "fixed",
-                original_price: Number(item.unit_price) || 0,
                 unit_price: Number(item.unit_price) || 0,
             }))
         );
         setAdjustError(null);
-        setShowOverrideConfirm(false);
         setShowAdjustModal(true);
     };
 
@@ -236,11 +233,118 @@ export default function BillingIndex({ bills = [] }) {
         );
     };
 
-    const fixedChanges = adjustItems.filter(
-        (item) =>
-            item.pricing_type !== "variable" &&
-            Number(item.unit_price) !== Number(item.original_price)
-    );
+    // Group bill lines by service so extra charges sit inside the same card
+    // as the service they belong to.
+    const adjustGroups = (() => {
+        const groups = [];
+        const byService = new Map();
+
+        adjustItems.forEach((item, index) => {
+            const key = String(item.service_id ?? `item-${index}`);
+
+            if (!byService.has(key)) {
+                const group = {
+                    key,
+                    name: item.name,
+                    baseItems: [],
+                    extras: [],
+                };
+                byService.set(key, group);
+                groups.push(group);
+            }
+
+            const entry = { ...item, index };
+
+            if (item.description) {
+                byService.get(key).extras.push(entry);
+            } else {
+                byService.get(key).baseItems.push(entry);
+            }
+        });
+
+        return groups;
+    })();
+
+    const renderAdjustLine = (item, isExtra = false) => {
+        const isFixed = !isExtra && item.pricing_type !== "variable";
+        const locked = isFixed;
+
+        return (
+            <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-4"
+            >
+                <div className="min-w-0 flex-1">
+                    <p
+                        className={
+                            isExtra
+                                ? "text-[13px] font-medium text-clinic-ink"
+                                : "text-[14px] font-semibold text-clinic-ink"
+                        }
+                    >
+                        {isExtra ? item.description : item.name}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                        {isExtra ? (
+                            <span className="rounded-full bg-[#fdf1e1] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#a5620d]">
+                                Extra charge
+                            </span>
+                        ) : (
+                            <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                    isFixed
+                                        ? "bg-[#eaf0fb] text-clinic-blue"
+                                        : "bg-[#e6f6f2] text-[#1f7a63]"
+                                }`}
+                            >
+                                {isFixed ? "Fixed" : "Variable"}
+                            </span>
+                        )}
+                        <span className="text-[12px] text-slate-400">
+                            Qty {item.qty}
+                        </span>
+                        {locked && (
+                            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-400">
+                                <Lock className="h-3 w-3" />
+                                Fixed price
+                            </span>
+                        )}
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-4">
+                    <div className="relative">
+                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-slate-400">
+                            ₱
+                        </span>
+                        <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.unit_price}
+                            disabled={locked || adjustProcessing}
+                            onChange={(e) =>
+                                setAdjustPrice(item.index, e.target.value)
+                            }
+                            className={`w-32 rounded-xl border px-3 py-2 pl-7 text-right text-[14px] font-medium focus:outline-none focus:ring-2 ${
+                                locked
+                                    ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
+                                    : "border-clinic-line bg-white text-clinic-ink focus:border-clinic-blue focus:ring-clinic-blue/15"
+                            }`}
+                        />
+                    </div>
+                    <span className="w-24 text-right text-[14px] font-semibold text-clinic-ink">
+                        ₱
+                        {(
+                            (Number(item.unit_price) || 0) * item.qty
+                        ).toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                        })}
+                    </span>
+                </div>
+            </div>
+        );
+    };
 
     const adjustSubtotal = adjustItems.reduce(
         (sum, item) => sum + (Number(item.unit_price) || 0) * item.qty,
@@ -269,7 +373,6 @@ export default function BillingIndex({ bills = [] }) {
                 preserveScroll: true,
                 onSuccess: () => {
                     setShowAdjustModal(false);
-                    setShowOverrideConfirm(false);
                     setAdjustProcessing(false);
                 },
                 onError: (errs) => {
@@ -278,7 +381,6 @@ export default function BillingIndex({ bills = [] }) {
                             errs.message ||
                             "Unable to update the bill. Please try again."
                     );
-                    setShowOverrideConfirm(false);
                     setAdjustProcessing(false);
                 },
             }
@@ -290,13 +392,6 @@ export default function BillingIndex({ bills = [] }) {
 
         if (!adjustItems.length) {
             setAdjustError("This bill has no line items to adjust.");
-            return;
-        }
-
-        // Changing a fixed price is an administrator action and needs an
-        // explicit confirmation before it is submitted.
-        if (fixedChanges.length > 0) {
-            setShowOverrideConfirm(true);
             return;
         }
 
@@ -1053,119 +1148,49 @@ export default function BillingIndex({ bills = [] }) {
                             </p>
 
                             <div className="space-y-3">
-                                {adjustItems.map((item, idx) => {
-                                    const isFixed = item.pricing_type !== "variable";
-                                    const locked = isFixed && !isAdmin;
-                                    const changed =
-                                        isFixed &&
-                                        Number(item.unit_price) !==
-                                            Number(item.original_price);
+                                {adjustGroups.map((group) => (
+                                    <div
+                                        key={group.key}
+                                        className="rounded-xl border border-clinic-line"
+                                    >
+                                        {group.baseItems.length > 0 && (
+                                            <div className="space-y-3 px-4 py-3.5">
+                                                {group.baseItems.map((item) =>
+                                                    renderAdjustLine(item)
+                                                )}
+                                            </div>
+                                        )}
 
-                                    return (
-                                        <div
-                                            key={item.id}
-                                            className="rounded-xl border border-clinic-line px-4 py-3.5"
-                                        >
-                                            <div className="flex flex-wrap items-center justify-between gap-4">
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-[14px] font-semibold text-clinic-ink">
-                                                        {item.name}
-                                                    </p>
-                                                    {item.description && (
-                                                        <p className="mt-0.5 text-[12px] text-slate-500">
-                                                            {item.description}
-                                                        </p>
+                                        {group.extras.length > 0 && (
+                                            <div className="border-t border-dashed border-slate-200 bg-[#fffdf9] px-4 py-3">
+                                                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#a5620d]">
+                                                    Extra charges
+                                                </p>
+                                                <div className="space-y-3">
+                                                    {group.extras.map((item) =>
+                                                        renderAdjustLine(
+                                                            item,
+                                                            true
+                                                        )
                                                     )}
-                                                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                                                        <span
-                                                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                                                                isFixed
-                                                                    ? "bg-[#eaf0fb] text-clinic-blue"
-                                                                    : "bg-[#e6f6f2] text-[#1f7a63]"
-                                                            }`}
-                                                        >
-                                                            {isFixed ? "Fixed" : "Variable"}
-                                                        </span>
-                                                        {item.description && (
-                                                            <span className="rounded-full bg-[#fdf1e1] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#a5620d]">
-                                                                Extra charge
-                                                            </span>
-                                                        )}
-                                                        <span className="text-[12px] text-slate-400">
-                                                            Qty {item.qty}
-                                                        </span>
-                                                        {locked && (
-                                                            <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-400">
-                                                                <Lock className="h-3 w-3" />
-                                                                Admin only
-                                                            </span>
-                                                        )}
-                                                        {changed && (
-                                                            <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-amber-600">
-                                                                <AlertTriangle className="h-3 w-3" />
-                                                                Admin override
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center gap-4">
-                                                    <div className="relative">
-                                                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-slate-400">
-                                                            ₱
-                                                        </span>
-                                                        <input
-                                                            type="number"
-                                                            min="0"
-                                                            step="0.01"
-                                                            value={item.unit_price}
-                                                            disabled={
-                                                                locked ||
-                                                                adjustProcessing
-                                                            }
-                                                            onChange={(e) =>
-                                                                setAdjustPrice(
-                                                                    idx,
-                                                                    e.target.value
-                                                                )
-                                                            }
-                                                            className={`w-32 rounded-xl border px-3 py-2 pl-7 text-right text-[14px] font-medium focus:outline-none focus:ring-2 ${
-                                                                locked
-                                                                    ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500"
-                                                                    : "border-clinic-line bg-white text-clinic-ink focus:border-clinic-blue focus:ring-clinic-blue/15"
-                                                            }`}
-                                                        />
-                                                    </div>
-                                                    <span className="w-24 text-right text-[14px] font-semibold text-clinic-ink">
-                                                        ₱
-                                                        {(
-                                                            (Number(
-                                                                item.unit_price
-                                                            ) || 0) * item.qty
-                                                        ).toLocaleString(
-                                                            undefined,
-                                                            {
-                                                                minimumFractionDigits: 2,
-                                                            }
-                                                        )}
-                                                    </span>
                                                 </div>
                                             </div>
-                                        </div>
-                                    );
-                                })}
+                                        )}
+                                    </div>
+                                ))}
                             </div>
 
-                            {!isAdmin &&
-                                adjustItems.some(
-                                    (item) => item.pricing_type !== "variable"
-                                ) && (
-                                    <p className="mt-3 flex items-start gap-2 text-[12px] text-slate-500">
-                                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                                        Fixed-price services are locked. An
-                                        administrator can authorize a change.
-                                    </p>
-                                )}
+                            {adjustItems.some(
+                                (item) =>
+                                    !item.description &&
+                                    item.pricing_type !== "variable"
+                            ) && (
+                                <p className="mt-3 flex items-start gap-2 text-[12px] text-slate-500">
+                                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                    Fixed-price services are locked here. Update
+                                    their price in the Dental services module.
+                                </p>
+                            )}
 
                             {adjustError && (
                                 <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700">
@@ -1245,79 +1270,28 @@ export default function BillingIndex({ bills = [] }) {
                             </div>
                         </div>
 
-                        {showOverrideConfirm ? (
-                            <div className="border-t border-amber-200 bg-amber-50 px-8 py-5">
-                                <div className="flex items-start gap-3">
-                                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-                                    <div>
-                                        <p className="text-[14px] font-semibold text-amber-800">
-                                            Confirm fixed-price override
-                                        </p>
-                                        <p className="mt-1 text-[13px] leading-relaxed text-amber-700">
-                                            You are changing the fixed price of{" "}
-                                            <span className="font-semibold">
-                                                {fixedChanges
-                                                    .map((item) =>
-                                                        item.description
-                                                            ? `${item.name} — ${item.description}`
-                                                            : item.name
-                                                    )
-                                                    .join(", ")}
-                                            </span>
-                                            . This is an administrator
-                                            override and will apply to this bill
-                                            only. Continue?
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <div className="mt-4 flex justify-end gap-3">
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setShowOverrideConfirm(false)
-                                        }
-                                        disabled={adjustProcessing}
-                                        className="rounded-xl border border-amber-300 bg-white px-5 py-2.5 text-[14px] font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
-                                    >
-                                        Go back
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={saveAdjust}
-                                        disabled={adjustProcessing}
-                                        className="rounded-xl bg-amber-600 px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-60"
-                                    >
-                                        {adjustProcessing
-                                            ? "Saving..."
-                                            : "Confirm & save"}
-                                    </button>
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="flex items-center justify-end gap-3 border-t border-clinic-line bg-slate-50/60 px-8 py-5">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowAdjustModal(false)}
-                                    disabled={adjustProcessing}
-                                    className="rounded-xl border border-clinic-line bg-white px-6 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50 disabled:opacity-50"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={
-                                        adjustProcessing ||
-                                        adjustItems.length === 0
-                                    }
-                                    className="rounded-xl bg-clinic-navy px-6 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-[#0f3a5c] disabled:opacity-50"
-                                >
-                                    {adjustProcessing
-                                        ? "Saving..."
-                                        : "Save changes"}
-                                </button>
-                            </div>
-                        )}
+                        <div className="flex items-center justify-end gap-3 border-t border-clinic-line bg-slate-50/60 px-8 py-5">
+                            <button
+                                type="button"
+                                onClick={() => setShowAdjustModal(false)}
+                                disabled={adjustProcessing}
+                                className="rounded-xl border border-clinic-line bg-white px-6 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={
+                                    adjustProcessing ||
+                                    adjustItems.length === 0
+                                }
+                                className="rounded-xl bg-clinic-navy px-6 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-[#0f3a5c] disabled:opacity-50"
+                            >
+                                {adjustProcessing
+                                    ? "Saving..."
+                                    : "Save changes"}
+                            </button>
+                        </div>
                     </form>
                 )}
             </Modal>

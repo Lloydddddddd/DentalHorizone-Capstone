@@ -308,6 +308,7 @@ class BillingController extends Controller
             ->where('bill_items.bill_id', $bill->id)
             ->select(
                 'bill_items.id',
+                'bill_items.description',
                 'bill_items.quantity',
                 'bill_items.unit_price',
                 'services.name',
@@ -315,8 +316,6 @@ class BillingController extends Controller
             )
             ->get()
             ->keyBy('id');
-
-        $isAdmin = (bool) ($request->user()?->is_admin);
 
         $updates = [];
 
@@ -331,14 +330,17 @@ class BillingController extends Controller
 
             $newPrice = round((float) $row['unit_price'], 2);
             $oldPrice = round((float) $item->unit_price, 2);
+            $isExtraCharge = trim((string) ($item->description ?? '')) !== '';
 
+            // Fixed prices come from the Dental services module. Extra charges
+            // are custom bill lines, so they stay editable here.
             if (
                 $newPrice !== $oldPrice
+                && ! $isExtraCharge
                 && strtolower($item->pricing_type ?? '') !== 'variable'
-                && ! $isAdmin
             ) {
                 return back()->withErrors([
-                    'items' => "'{$item->name}' uses fixed pricing. Only an administrator can change it.",
+                    'items' => "'{$item->name}' uses fixed pricing. Change its price in the Dental services module.",
                 ]);
             }
 
