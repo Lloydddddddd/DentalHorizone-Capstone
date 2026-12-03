@@ -458,6 +458,7 @@ export default function BillingIndex({ bills = [] }) {
                             <thead>
                                 <tr className="border-b border-clinic-line text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">
                                     <th className="px-7 py-4">Patient</th>
+                                    <th className="px-7 py-4">Contact</th>
                                     <th className="px-7 py-4 text-center">Billing Date</th>
                                     <th className="px-7 py-4 text-right">Total Amount</th>
                                     <th className="px-7 py-4 text-right">Amount Paid</th>
@@ -477,6 +478,9 @@ export default function BillingIndex({ bills = [] }) {
                                                     Cancelled appointment
                                                 </span>
                                             )}
+                                        </td>
+                                        <td className="whitespace-nowrap px-7 py-5 text-[13px] text-slate-600">
+                                            {bill.patient_phone || "—"}
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
                                             {formatDate(bill.billing_date)}
@@ -569,6 +573,11 @@ export default function BillingIndex({ bills = [] }) {
                             <div>
                                 <h3 className="text-[18px] font-semibold text-clinic-ink">{selectedBill.patient_name}</h3>
                                 <p className="text-[14px] text-slate-500">{selectedBill.service || "Consultation"}</p>
+                                <p className="mt-1 text-[13px] text-slate-500">
+                                    {selectedBill.patient_phone
+                                        ? `Contact: ${selectedBill.patient_phone}`
+                                        : "No contact number"}
+                                </p>
                             </div>
                             <div className="flex items-center gap-2">
                                 {selectedBill.is_cancelled && (
@@ -583,11 +592,11 @@ export default function BillingIndex({ bills = [] }) {
                         <div className="grid grid-cols-2 gap-8 px-8 py-7">
                             <div>
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Patient ID</p>
-                                <p className="text-[14px] font-semibold text-clinic-ink">#{selectedBill.id}</p>
+                                <p className="text-[14px] font-semibold text-clinic-ink">#{selectedBill.patient_id ?? selectedBill.id}</p>
                             </div>
                             <div>
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Appointment ID</p>
-                                <p className="text-[14px] font-semibold text-clinic-ink">#{selectedBill.id}</p>
+                                <p className="text-[14px] font-semibold text-clinic-ink">#{selectedBill.appointment_id ?? selectedBill.id}</p>
                             </div>
                             <div>
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Billing Date</p>

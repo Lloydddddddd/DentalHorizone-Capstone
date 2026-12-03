@@ -21,6 +21,7 @@ class BillingController extends Controller
             ->select(
                 'bills.*',
                 'patients.patient_name',
+                'patients.telephone as patient_phone',
                 'appointments.visit_status as appointment_status'
             )
             ->orderBy('bills.created_at', 'desc')
@@ -94,7 +95,9 @@ class BillingController extends Controller
                 'appointment_id' => $bill->appointment_id,
                 'appointment_status' => $bill->appointment_status,
                 'is_cancelled' => $isCancelled,
+                'patient_id' => $bill->patient_id,
                 'patient_name' => $bill->patient_name,
+                'patient_phone' => $bill->patient_phone,
                 'service' => $mainService,
                 'billing_date' => $bill->billing_date,
                 'subtotal' => (float) $bill->subtotal,
