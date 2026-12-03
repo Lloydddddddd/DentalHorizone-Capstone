@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Carbon\Carbon;
 use App\Models\Appointment;
+use Illuminate\Validation\ValidationException;
 
 class BillingController extends Controller
 {
@@ -35,6 +36,7 @@ class BillingController extends Controller
                 ->select(
                     'bill_items.id as item_id',
                     'bill_items.service_id',
+                    'bill_items.description',
                     'services.name',
                     'services.pricing_type',
                     'bill_items.quantity as qty',
@@ -49,6 +51,30 @@ class BillingController extends Controller
                         : [];
 
                     return $item;
+                });
+
+            // Services that were availed on the linked appointment. The
+            // payment modal lists these so staff can attach extra charges to
+            // the correct service.
+            $appointmentServices = DB::table('appointment_service')
+                ->join('services', 'appointment_service.service_id', '=', 'services.id')
+                ->where('appointment_service.appointment_id', $bill->appointment_id)
+                ->select(
+                    'services.id',
+                    'services.name',
+                    'services.price',
+                    'services.pricing_type',
+                    'appointment_service.note',
+                    'appointment_service.teeth'
+                )
+                ->get()
+                ->map(function ($service) {
+                    $service->price = (float) $service->price;
+                    $service->teeth = $service->teeth
+                        ? (json_decode($service->teeth, true) ?: [])
+                        : [];
+
+                    return $service;
                 });
 
             // Get the payment history
@@ -78,6 +104,7 @@ class BillingController extends Controller
                 'balance' => (float) $bill->balance,
                 'payment_status' => $bill->payment_status,
                 'items' => $items,
+                'appointment_services' => $appointmentServices,
                 'payments' => $payments,
             ];
         });
@@ -91,14 +118,19 @@ class BillingController extends Controller
     public function recordPayment(Request $request, $billId)
     {
         $validated = $request->validate([
-            'amount' => 'required|numeric|min:0.01',
+            'amount' => 'nullable|numeric|min:0',
+            'discount' => 'nullable|numeric|min:0',
             'payment_method' => 'required|string',
+            'extra_charges' => 'nullable|array',
+            'extra_charges.*.service_id' => 'required|integer|exists:services,id',
+            'extra_charges.*.description' => 'required|string|max:255',
+            'extra_charges.*.amount' => 'required|numeric|min:0.01',
         ]);
 
         // Get the current bill
         $bill = DB::table('bills')->where('id', $billId)->first();
 
-        if (!$bill) {
+        if (! $bill) {
             return back()->withErrors(['message' => 'Bill not found.']);
         }
 
@@ -117,39 +149,102 @@ class BillingController extends Controller
             ]);
         }
 
-        // Prevent overpayment
-        if ($validated['amount'] > $bill->balance) {
-            return back()->withErrors(['amount' => 'Payment amount cannot exceed the remaining balance.']);
+        $extraCharges = $validated['extra_charges'] ?? [];
+
+        // Extra charges must point at a service that belongs to this
+        // appointment; otherwise they would show up under an unrelated service.
+        $appointmentServiceIds = DB::table('appointment_service')
+            ->where('appointment_id', $bill->appointment_id)
+            ->pluck('service_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        foreach ($extraCharges as $index => $charge) {
+            if (! in_array((int) $charge['service_id'], $appointmentServiceIds, true)) {
+                return back()->withErrors([
+                    "extra_charges.$index.service_id" => 'The selected service is not part of this appointment.',
+                ]);
+            }
         }
 
-        // Insert the payment record
-        DB::table('payments')->insert([
-            'bill_id' => $bill->id,
-            'amount' => $validated['amount'],
-            'payment_method' => $validated['payment_method'],
-            'payment_date' => Carbon::now(),
-            'created_at' => Carbon::now(),
-            'updated_at' => Carbon::now(),
-        ]);
+        $paymentAmount = round((float) ($validated['amount'] ?? 0), 2);
+        $discount = round((float) ($validated['discount'] ?? 0), 2);
+        $previousPaid = (float) $bill->amount_paid;
+        $status = $bill->payment_status;
 
-        // Calculate new totals
-        $newAmountPaid = $bill->amount_paid + $validated['amount'];
-        $newBalance = $bill->total_amount - $newAmountPaid;
-        
-        // Determine status
-        $status = 'partial';
-        if ($newBalance <= 0) {
-            $status = 'paid';
-            $newBalance = 0; 
-        }
+        DB::transaction(function () use (
+            $bill,
+            $extraCharges,
+            $paymentAmount,
+            $discount,
+            $previousPaid,
+            $validated,
+            &$status
+        ) {
+            // Persist each extra charge as a bill line item under its service.
+            foreach ($extraCharges as $charge) {
+                $amount = round((float) $charge['amount'], 2);
 
-        // Update the bill
-        DB::table('bills')->where('id', $bill->id)->update([
-            'amount_paid' => $newAmountPaid,
-            'balance' => $newBalance,
-            'payment_status' => $status,
-            'updated_at' => Carbon::now(),
-        ]);
+                DB::table('bill_items')->insert([
+                    'bill_id' => $bill->id,
+                    'service_id' => $charge['service_id'],
+                    'description' => trim($charge['description']),
+                    'quantity' => 1,
+                    'unit_price' => $amount,
+                    'subtotal' => $amount,
+                    'teeth' => null,
+                    'created_at' => Carbon::now(),
+                    'updated_at' => Carbon::now(),
+                ]);
+            }
+
+            // Recalculate from the stored line items so extra charges, prior
+            // adjustments, and the original services are all accounted for.
+            $subtotal = (float) DB::table('bill_items')
+                ->where('bill_id', $bill->id)
+                ->sum('subtotal');
+
+            $discount = min($discount, $subtotal);
+            $total = max(0, $subtotal - $discount);
+            $balanceBeforePayment = max(0, $total - $previousPaid);
+
+            if ($paymentAmount > $balanceBeforePayment + 0.001) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Payment amount cannot exceed the remaining balance.',
+                ]);
+            }
+
+            $newAmountPaid = min($total, $previousPaid + $paymentAmount);
+            $newBalance = max(0, $total - $newAmountPaid);
+
+            $status = 'unpaid';
+            if ($newBalance <= 0) {
+                $status = 'paid';
+            } elseif ($newAmountPaid > 0) {
+                $status = 'partial';
+            }
+
+            DB::table('bills')->where('id', $bill->id)->update([
+                'subtotal' => $subtotal,
+                'discount' => $discount,
+                'total_amount' => $total,
+                'amount_paid' => $newAmountPaid,
+                'balance' => $newBalance,
+                'payment_status' => $status,
+                'updated_at' => Carbon::now(),
+            ]);
+
+            if ($paymentAmount > 0) {
+                DB::table('payments')->insert([
+                    'bill_id' => $bill->id,
+                    'amount' => $paymentAmount,
+                    'payment_method' => $validated['payment_method'],
+                    'payment_date' => Carbon::now(),
+                    'created_at' => Carbon::now(),
+                    'updated_at' => Carbon::now(),
+                ]);
+            }
+        });
 
         // Mirror the payment onto the appointment so its balance matches the
         // bill immediately.
