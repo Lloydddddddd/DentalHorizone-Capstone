@@ -9,14 +9,6 @@ import ToothExtractionPicker from "@/Components/ToothExtractionPicker";
 import { CalendarIcon } from "@/Pages/Appointments/AppointmentsTable";
 import { toDatetimeLocal, nowForDatetimeLocal } from "@/utils/datetime";
 
-const STATUS_OPTIONS = [
-    { value: "pending", label: "Pending" },
-    { value: "rescheduled", label: "Rescheduled" },
-    { value: "missed", label: "Missed" },
-    { value: "completed", label: "Completed" },
-    { value: "cancelled", label: "Cancelled" },
-];
-
 const EMPTY_SERVICE = { id: "", note: "", teeth: [] };
 
 function toServiceRows(appointment) {
@@ -50,6 +42,8 @@ function initialForm(appointment, patient) {
         no_next_appointment: !(
             appointment?.next_appointment_input || appointment?.next_appointment
         ),
+        // Status is changed from the appointments list; keep the current
+        // value here so saving an edit does not overwrite it.
         visit_status: appointment?.visit_status || "pending",
         debit: appointment?.debit ?? "",
         credit: appointment?.credit ?? "",
@@ -225,10 +219,6 @@ export default function AddAppointmentPopup({
         if (data.no_next_appointment && data.next_appointment) {
             validationErrors.next_appointment =
                 "Clear the next appointment date if 'No next appointment' is checked.";
-        }
-
-        if (!data.visit_status) {
-            validationErrors.visit_status = "Visit status is required.";
         }
 
         if (parseFloat(data.debit) < 0) {
@@ -552,34 +542,6 @@ export default function AddAppointmentPopup({
                             className="mt-1.5 text-[12px]"
                         />
                     </div>
-                </div>
-
-                {/* Visit status */}
-                <div className="mt-5">
-                    <label className={labelClass}>Visit status</label>
-                    <select
-                        value={data.visit_status}
-                        onChange={(e) =>
-                            setData((prev) => ({
-                                ...prev,
-                                visit_status: e.target.value,
-                            }))
-                        }
-                        disabled={processing}
-                        className="w-full rounded-xl border border-clinic-line bg-white px-4 py-3 text-[15px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
-                    >
-                        {STATUS_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                                {o.label}
-                            </option>
-                        ))}
-                    </select>
-                    <InputError
-                        message={
-                            localErrors.visit_status || errors.visit_status
-                        }
-                        className="mt-1.5 text-[12px]"
-                    />
                 </div>
 
                 {/* Billing details */}
