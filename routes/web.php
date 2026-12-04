@@ -52,6 +52,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Patients
     Route::resource('patients', PatientController::class);
+    Route::get('patients/{patient}/visit-record', [PatientController::class, 'visitRecord'])->name('patients.visitRecord');
     Route::post('patients/{patient}/archive', [PatientController::class, 'archive'])->name('patients.archive');
     Route::post('archived-patients/{archived}/restore', [PatientController::class, 'restore'])->name('archived-patients.restore');
 
