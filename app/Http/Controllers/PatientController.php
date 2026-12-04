@@ -85,6 +85,160 @@ class PatientController extends Controller
     }
 
     /**
+     * Return the patient's visit record: services availed, payment history,
+     * and outstanding balances. Bills are the source of truth so the numbers
+     * always match the Billing module.
+     */
+    public function visitRecord(string $id)
+    {
+        $patient = Patient::findOrFail($id);
+
+        $bills = DB::table('bills')
+            ->leftJoin('appointments', 'bills.appointment_id', '=', 'appointments.id')
+            ->where('bills.patient_id', $patient->id)
+            ->select(
+                'bills.id',
+                'bills.appointment_id',
+                'bills.subtotal',
+                'bills.discount',
+                'bills.total_amount',
+                'bills.amount_paid',
+                'bills.balance',
+                'bills.payment_status',
+                'bills.billing_date',
+                'appointments.visit_status as appointment_status',
+                'appointments.date_of_visit'
+            )
+            ->orderByDesc('bills.billing_date')
+            ->orderByDesc('bills.id')
+            ->get();
+
+        $billIds = $bills->pluck('id')->all();
+
+        $items = empty($billIds)
+            ? collect()
+            : DB::table('bill_items')
+                ->join('services', 'bill_items.service_id', '=', 'services.id')
+                ->whereIn('bill_items.bill_id', $billIds)
+                ->select(
+                    'bill_items.id',
+                    'bill_items.bill_id',
+                    'bill_items.service_id',
+                    'bill_items.description',
+                    'bill_items.quantity',
+                    'bill_items.unit_price',
+                    'bill_items.subtotal',
+                    'bill_items.teeth',
+                    'services.name',
+                    'services.pricing_type'
+                )
+                ->orderBy('bill_items.id')
+                ->get()
+                ->groupBy('bill_id');
+
+        $payments = empty($billIds)
+            ? collect()
+            : DB::table('payments')
+                ->whereIn('bill_id', $billIds)
+                ->orderByDesc('payment_date')
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('bill_id');
+
+        $visits = $bills->map(function ($bill) use ($items, $payments) {
+            $billItems = $items->get($bill->id, collect());
+            $billPayments = $payments->get($bill->id, collect());
+
+            $appointmentStatus = strtolower($bill->appointment_status ?? '');
+            $paymentStatus = strtolower($bill->payment_status ?? '');
+            $isCancelled = $paymentStatus === 'cancelled'
+                || in_array($appointmentStatus, ['cancelled', 'canceled'], true);
+
+            $services = $billItems->map(function ($item) {
+                return [
+                    'id' => $item->id,
+                    'service_id' => $item->service_id,
+                    'name' => $item->name,
+                    'description' => $item->description,
+                    'pricing_type' => $item->pricing_type,
+                    'quantity' => (float) $item->quantity,
+                    'unit_price' => (float) $item->unit_price,
+                    'subtotal' => (float) $item->subtotal,
+                    'teeth' => $item->teeth
+                        ? (json_decode($item->teeth, true) ?: [])
+                        : [],
+                ];
+            })->values();
+
+            return [
+                'bill_id' => $bill->id,
+                'appointment_id' => $bill->appointment_id,
+                'visit_date' => $bill->date_of_visit ?: $bill->billing_date,
+                'billing_date' => $bill->billing_date,
+                'appointment_status' => $bill->appointment_status,
+                'payment_status' => $isCancelled ? 'cancelled' : $bill->payment_status,
+                'is_cancelled' => $isCancelled,
+                'subtotal' => (float) $bill->subtotal,
+                'discount' => (float) $bill->discount,
+                'total_amount' => (float) $bill->total_amount,
+                'amount_paid' => (float) $bill->amount_paid,
+                'balance' => $isCancelled ? 0.0 : (float) $bill->balance,
+                'services' => $services,
+                'payments' => $billPayments->map(function ($payment) {
+                    return [
+                        'id' => $payment->id,
+                        'amount' => (float) $payment->amount,
+                        'payment_method' => $payment->payment_method,
+                        'payment_date' => $payment->payment_date,
+                    ];
+                })->values(),
+            ];
+        })->values();
+
+        // Cancelled visits are shown for history but never counted toward
+        // billed revenue, collected payments, or outstanding balances.
+        $activeVisits = $visits->where('is_cancelled', false);
+
+        $paymentHistory = $visits
+            ->flatMap(function ($visit) {
+                return collect($visit['payments'])->map(function ($payment) use ($visit) {
+                    return [
+                        'id' => $payment['id'],
+                        'bill_id' => $visit['bill_id'],
+                        'visit_date' => $visit['visit_date'],
+                        'payment_date' => $payment['payment_date'],
+                        'payment_method' => $payment['payment_method'],
+                        'amount' => $payment['amount'],
+                        'is_cancelled' => $visit['is_cancelled'],
+                    ];
+                });
+            })
+            ->sortByDesc('payment_date')
+            ->values();
+
+        return response()->json([
+            'patient' => [
+                'id' => $patient->id,
+                'patient_name' => $patient->patient_name,
+                'age' => $patient->age,
+                'telephone' => $patient->telephone,
+                'email' => $patient->email,
+                'address' => $patient->address,
+                'occupation' => $patient->occupation,
+            ],
+            'summary' => [
+                'total_visits' => $visits->count(),
+                'completed_visits' => $activeVisits->count(),
+                'total_billed' => round($activeVisits->sum('total_amount'), 2),
+                'total_paid' => round($activeVisits->sum('amount_paid'), 2),
+                'outstanding_balance' => round($activeVisits->sum('balance'), 2),
+            ],
+            'visits' => $visits,
+            'payment_history' => $paymentHistory,
+        ]);
+    }
+
+    /**
      * Show the form for creating a new resource.
      */
     public function create()

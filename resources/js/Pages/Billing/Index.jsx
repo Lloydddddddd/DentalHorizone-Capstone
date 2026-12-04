@@ -647,7 +647,7 @@ export default function BillingIndex({ bills = [] }) {
                                                 {teeth.length > 0 && (
                                                     <div className="mt-1 flex flex-wrap items-center gap-1">
                                                         <span className="text-[12px] text-slate-400">
-                                                            Teeth extracted:
+                                                            Tooth extracted:
                                                         </span>
                                                         {teeth.map((tooth) => (
                                                             <span
