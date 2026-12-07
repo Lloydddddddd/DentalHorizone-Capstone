@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -44,6 +46,16 @@ class LoginRequest extends FormRequest
 
         if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
+
+            $attemptedEmail = (string) $this->input('email');
+            $attemptedUserId = User::where('email', $attemptedEmail)->value('id');
+
+            AuditLogger::record(
+                'login_failed',
+                'user',
+                $attemptedUserId,
+                "Failed sign-in attempt for \"{$attemptedEmail}\" (invalid credentials)."
+            );
 
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),

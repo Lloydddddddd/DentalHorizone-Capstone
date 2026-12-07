@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Service;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -41,7 +42,16 @@ class ServiceController extends Controller
         $validated['pricing_type'] = $validated['pricing_type']
             ?? Service::PRICING_FIXED;
 
-        Service::create($validated);
+        $service = Service::create($validated);
+
+        AuditLogger::record(
+            'created',
+            'service',
+            $service->id,
+            "Created service \"{$service->name}\" (#{$service->id}) at "
+                .$this->auditMoney($service->price)
+                ." ({$service->pricing_type}, {$service->effectiveDuration()} min)."
+        );
 
         return redirect()->route('services.index');
     }
@@ -63,15 +73,51 @@ class ServiceController extends Controller
             ?? $service->pricing_type
             ?? Service::PRICING_FIXED;
 
+        $before = $service->only(['name', 'description', 'price', 'duration', 'pricing_type']);
         $service->update($validated);
+
+        $changes = AuditLogger::changes($before, $service->only(array_keys($before)), [
+            'name' => 'name',
+            'description' => 'description',
+            'price' => 'price',
+            'duration' => 'duration',
+            'pricing_type' => 'pricing type',
+        ]);
+
+        if ($changes !== '') {
+            AuditLogger::record(
+                'updated',
+                'service',
+                $service->id,
+                "Updated service \"{$service->name}\" (#{$service->id}): {$changes}."
+            );
+        }
 
         return redirect()->route('services.index');
     }
 
     public function destroy(Service $service)
     {
+        $serviceId = $service->id;
+        $serviceName = $service->name;
+
         $service->delete();
 
+        AuditLogger::record(
+            'deleted',
+            'service',
+            $serviceId,
+            "Deleted service \"{$serviceName}\" (#{$serviceId})."
+        );
+
         return redirect()->route('services.index');
+    }
+
+    /**
+     * Format a peso amount for audit descriptions.
+     */
+    protected function auditMoney($amount): string
+    {
+        return '₱'.number_format((float) $amount, 2);
     }
 }

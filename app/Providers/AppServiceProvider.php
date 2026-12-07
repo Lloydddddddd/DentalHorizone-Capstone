@@ -30,6 +30,11 @@ class AppServiceProvider extends ServiceProvider
             return $user->is_admin;
         });
 
+        // Audit logs contain security-sensitive clinic activity.
+        Gate::define('view-audit-logs', function ($user) {
+            return $user->is_admin;
+        });
+
         // Share auth user with Inertia
         Inertia::share([
             'auth' => [

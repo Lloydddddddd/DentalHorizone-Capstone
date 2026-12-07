@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Services\AuditLogger;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,13 +30,31 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
-        $request->user()->fill($request->validated());
+        $user = $request->user();
+        $before = $user->only(['name', 'email', 'username']);
 
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
+        $user->fill($request->validated());
+
+        if ($user->isDirty('email')) {
+            $user->email_verified_at = null;
         }
 
-        $request->user()->save();
+        $user->save();
+
+        $changes = AuditLogger::changes($before, $user->only(['name', 'email', 'username']), [
+            'name' => 'name',
+            'email' => 'email',
+            'username' => 'username',
+        ]);
+
+        if ($changes !== '') {
+            AuditLogger::record(
+                'profile_updated',
+                'user',
+                $user->id,
+                "Updated profile: {$changes}."
+            );
+        }
 
         return Redirect::route('profile.edit');
     }
@@ -50,6 +69,13 @@ class ProfileController extends Controller
         ]);
 
         $user = $request->user();
+
+        AuditLogger::record(
+            'account_deleted',
+            'user',
+            $user->id,
+            "Deleted account \"{$user->name}\" ({$user->email})."
+        );
 
         Auth::logout();
 

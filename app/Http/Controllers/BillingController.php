@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Carbon\Carbon;
 use App\Models\Appointment;
+use App\Services\AuditLogger;
 use Illuminate\Validation\ValidationException;
 
 class BillingController extends Controller
@@ -137,6 +138,12 @@ class BillingController extends Controller
             return back()->withErrors(['message' => 'Bill not found.']);
         }
 
+        $patientName = DB::table('patients')
+            ->where('id', $bill->patient_id)
+            ->value('patient_name') ?? 'Unknown patient';
+        $billNumber = $this->auditBillNumber($bill->id);
+        $balanceBefore = (float) $bill->balance;
+
         $appointmentStatus = strtolower(
             DB::table('appointments')
                 ->where('id', $bill->appointment_id)
@@ -153,6 +160,8 @@ class BillingController extends Controller
         }
 
         $extraCharges = $validated['extra_charges'] ?? [];
+        $extraChargeCount = count($extraCharges);
+        $extraChargeTotal = round((float) collect($extraCharges)->sum('amount'), 2);
 
         // Extra charges must point at a service that belongs to this
         // appointment; otherwise they would show up under an unrelated service.
@@ -249,9 +258,14 @@ class BillingController extends Controller
             }
         });
 
+        $freshBill = DB::table('bills')->where('id', $bill->id)->first();
+        $newBalance = (float) ($freshBill->balance ?? 0);
+
         // Mirror the payment onto the appointment so its balance matches the
         // bill immediately.
         $appointment = Appointment::find($bill->appointment_id);
+        $autoCompleted = false;
+
         if ($appointment) {
             $appointment->syncFinancialsFromBill();
 
@@ -263,7 +277,45 @@ class BillingController extends Controller
             if ($status === 'paid' && in_array($currentStatus, $activeStatuses, true)) {
                 $appointment->visit_status = 'completed';
                 $appointment->save();
+                $autoCompleted = true;
             }
+        }
+
+        $parts = [];
+
+        if ($paymentAmount > 0) {
+            $parts[] = 'Payment '.$this->auditMoney($paymentAmount)
+                .' via '.$validated['payment_method'];
+        }
+
+        if ($discount > 0) {
+            $parts[] = 'discount '.$this->auditMoney($discount);
+        }
+
+        if ($extraChargeCount > 0) {
+            $parts[] = $extraChargeCount.' extra charge'
+                .($extraChargeCount === 1 ? '' : 's')
+                .' totaling '.$this->auditMoney($extraChargeTotal);
+        }
+
+        $summary = $parts === [] ? 'Bill recalculated' : ucfirst(implode('; ', $parts));
+
+        AuditLogger::record(
+            $paymentAmount > 0 ? 'payment_recorded' : 'adjusted',
+            'bill',
+            $bill->id,
+            "{$summary} on Bill #{$billNumber} for {$patientName}. Balance "
+                .$this->auditMoney($balanceBefore)
+                .' → '.$this->auditMoney($newBalance).'.'
+        );
+
+        if ($autoCompleted && $appointment) {
+            AuditLogger::record(
+                'status_changed',
+                'appointment',
+                $appointment->id,
+                "Automatically marked appointment #{$appointment->id} for {$patientName} as completed after Bill #{$billNumber} was fully paid."
+            );
         }
 
         return redirect()->back()->with('success', 'Payment recorded successfully.');
@@ -290,6 +342,11 @@ class BillingController extends Controller
         if (! $bill) {
             return back()->withErrors(['message' => 'Bill not found.']);
         }
+
+        $patientName = DB::table('patients')
+            ->where('id', $bill->patient_id)
+            ->value('patient_name') ?? 'Unknown patient';
+        $billNumber = $this->auditBillNumber($bill->id);
 
         $appointmentStatus = strtolower(
             DB::table('appointments')
@@ -321,6 +378,7 @@ class BillingController extends Controller
             ->keyBy('id');
 
         $updates = [];
+        $priceChanges = [];
 
         foreach ($validated['items'] as $row) {
             $item = $billItems->get($row['id']);
@@ -345,6 +403,12 @@ class BillingController extends Controller
                 return back()->withErrors([
                     'items' => "'{$item->name}' uses fixed pricing. Change its price in the Dental services module.",
                 ]);
+            }
+
+            if ($newPrice !== $oldPrice) {
+                $priceChanges[] = ($item->name ?: 'Bill item')
+                    .' '.$this->auditMoney($oldPrice)
+                    .' → '.$this->auditMoney($newPrice);
             }
 
             $updates[] = [
@@ -391,12 +455,15 @@ class BillingController extends Controller
             ]);
         });
 
+        $freshBill = DB::table('bills')->where('id', $bill->id)->first();
+
         // Keep the appointment's mirrored financial fields in sync.
         $appointment = Appointment::find($bill->appointment_id);
+        $autoCompleted = false;
+
         if ($appointment) {
             $appointment->syncFinancialsFromBill();
 
-            $freshBill = DB::table('bills')->where('id', $bill->id)->first();
             $currentStatus = strtolower($appointment->visit_status ?? '');
             $activeStatuses = ['pending', 'confirmed', 'rescheduled', ''];
 
@@ -406,9 +473,50 @@ class BillingController extends Controller
             ) {
                 $appointment->visit_status = 'completed';
                 $appointment->save();
+                $autoCompleted = true;
             }
         }
 
+        if ($priceChanges !== []) {
+            $shownChanges = array_slice($priceChanges, 0, 5);
+            $extraChanges = count($priceChanges) - count($shownChanges);
+
+            AuditLogger::record(
+                'adjusted',
+                'bill',
+                $bill->id,
+                "Adjusted Bill #{$billNumber} for {$patientName}: "
+                    .implode('; ', $shownChanges)
+                    .($extraChanges > 0 ? " and {$extraChanges} more" : '')
+                    .". New total {$this->auditMoney($freshBill->total_amount)}; balance {$this->auditMoney($freshBill->balance)}."
+            );
+        }
+
+        if ($autoCompleted && $appointment) {
+            AuditLogger::record(
+                'status_changed',
+                'appointment',
+                $appointment->id,
+                "Automatically marked appointment #{$appointment->id} for {$patientName} as completed after Bill #{$billNumber} was settled."
+            );
+        }
+
         return redirect()->back()->with('success', 'Bill items updated successfully.');
+    }
+
+    /**
+     * Display bill numbers consistently with the billing screens.
+     */
+    protected function auditBillNumber($billId): string
+    {
+        return str_pad((string) $billId, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Format a peso amount for audit descriptions.
+     */
+    protected function auditMoney($amount): string
+    {
+        return '₱'.number_format((float) $amount, 2);
     }
 }
