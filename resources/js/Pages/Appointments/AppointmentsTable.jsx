@@ -592,7 +592,7 @@ export function AppointmentDetailsModal({ appointment, onClose }) {
                                                         service.teeth.length >
                                                             0 && (
                                                             <p className="mt-0.5 text-[12px] text-slate-500">
-                                                                Teeth:{" "}
+                                                                Tooth:{" "}
                                                                 {service.teeth.join(
                                                                     ", "
                                                                 )}

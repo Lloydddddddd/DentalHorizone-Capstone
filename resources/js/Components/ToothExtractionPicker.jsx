@@ -94,7 +94,7 @@ export default function ToothExtractionPicker({
                 {isOpen && (
                     <div className="absolute left-0 right-0 top-full z-30 mt-2 rounded-xl border border-clinic-line bg-white p-4 shadow-lg">
                         <p className="mb-3 text-[11px] text-slate-400">
-                            Choose one or more teeth
+                            Choose one or more tooth
                         </p>
                         <div className="grid grid-cols-4 gap-2">
                             {teeth.map((tooth) => {
@@ -130,10 +130,10 @@ export default function ToothExtractionPicker({
             className="mt-4 rounded-2xl border border-clinic-line bg-white p-5"
         >
             <h3 className="text-[15px] font-semibold text-clinic-ink">
-                Teeth for extraction
+                Tooth for extraction
             </h3>
             <p className="mt-1 text-[13px] text-slate-500">
-                Select one or multiple teeth using the Universal Numbering
+                Select one or multiple tooth using the Universal Numbering
                 System.
             </p>
 
@@ -174,15 +174,15 @@ export default function ToothExtractionPicker({
 
             {/* Upper / lower tooth dropdowns */}
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {renderTrigger("upper", "Upper teeth", "1–16", UPPER_TEETH)}
-                {renderTrigger("lower", "Lower teeth", "17–32", LOWER_TEETH)}
+                {renderTrigger("upper", "Upper jaw", "1–16", UPPER_TEETH)}
+                {renderTrigger("lower", "Lower jaw", "17–32", LOWER_TEETH)}
             </div>
 
             {/* Selected chips */}
             {selected.length > 0 && (
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-dashed border-clinic-line pt-3">
                     <span className="text-[12px] font-semibold text-slate-500">
-                        Selected teeth:
+                        Selected tooth:
                     </span>
                     {sortTeeth(selected).map((tooth) => (
                         <span
