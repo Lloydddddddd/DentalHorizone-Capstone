@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
-use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -23,7 +22,6 @@ class AuditLogController extends Controller
 
         $filters = $this->filters($request);
         $logs = $this->filteredQuery($filters)
-            ->with('user')
             ->orderByDesc('timestamp')
             ->orderByDesc('id')
             ->paginate(self::PER_PAGE)
@@ -44,10 +42,6 @@ class AuditLogController extends Controller
                 ->distinct()
                 ->orderBy('entity')
                 ->pluck('entity'),
-            'users' => User::query()
-                ->select('id', 'name', 'email')
-                ->orderBy('name')
-                ->get(),
             'stats' => [
                 'total' => AuditLog::count(),
                 'today' => AuditLog::whereDate('timestamp', today())->count(),
@@ -180,7 +174,7 @@ class AuditLogController extends Controller
     }
 
     /**
-     * Shape a log for the Inertia page without exposing extra user fields.
+     * Shape a log for the Inertia page.
      */
     private function mapLog(AuditLog $log): array
     {
@@ -191,11 +185,6 @@ class AuditLogController extends Controller
             'entity_id' => $log->entity_id,
             'description' => $log->description,
             'timestamp' => $log->timestamp?->format('Y-m-d H:i:s'),
-            'user' => $log->user ? [
-                'id' => $log->user->id,
-                'name' => $log->user->name,
-                'email' => $log->user->email,
-            ] : null,
         ];
     }
 }

@@ -137,7 +137,6 @@ export default function AuditLogsIndex({
     filters = EMPTY_FILTERS,
     actions = [],
     entities = [],
-    users = [],
     stats = {},
 }) {
     const initialFilters = { ...EMPTY_FILTERS, ...filters };
@@ -301,7 +300,7 @@ export default function AuditLogsIndex({
 
                 <div className="mb-6 rounded-2xl border border-clinic-line bg-white p-4 shadow-[0_1px_2px_rgba(15,31,51,0.04)] print:hidden">
                     <form onSubmit={applyFilters} className="space-y-4">
-                        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
+                        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.8fr)_repeat(2,minmax(0,1fr))]">
                             <div className="relative">
                                 <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                 <input
@@ -310,7 +309,7 @@ export default function AuditLogsIndex({
                                     onChange={(event) =>
                                         update("q", event.target.value)
                                     }
-                                    placeholder="Search description, action, record, or user..."
+                                    placeholder="Search description, action, or record..."
                                     className="h-11 w-full rounded-xl border border-clinic-line bg-white pl-11 pr-4 text-[14px] text-clinic-ink placeholder:text-slate-400 focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
                                 />
                             </div>
@@ -343,22 +342,6 @@ export default function AuditLogsIndex({
                                 {entities.map((entity) => (
                                     <option key={entity} value={entity}>
                                         {entityLabel(entity)}
-                                    </option>
-                                ))}
-                            </select>
-
-                            <select
-                                value={form.user_id}
-                                onChange={(event) =>
-                                    update("user_id", event.target.value)
-                                }
-                                className="h-11 rounded-xl border border-clinic-line bg-white px-3 text-[14px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
-                                aria-label="Filter by user"
-                            >
-                                <option value="">All users</option>
-                                {users.map((user) => (
-                                    <option key={user.id} value={user.id}>
-                                        {user.name} · {user.email}
                                     </option>
                                 ))}
                             </select>
@@ -437,7 +420,6 @@ export default function AuditLogsIndex({
                             <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
                                 <tr>
                                     <th className="px-7 py-4">When</th>
-                                    <th className="px-7 py-4">User</th>
                                     <th className="px-7 py-4">Action</th>
                                     <th className="px-7 py-4">Module</th>
                                     <th className="px-7 py-4">Description</th>
@@ -451,17 +433,6 @@ export default function AuditLogsIndex({
                                     >
                                         <td className="whitespace-nowrap px-7 py-5 text-[13px] text-slate-600">
                                             {formatDateTime(log.timestamp)}
-                                        </td>
-                                        <td className="px-7 py-5">
-                                            <p className="text-[13px] font-semibold text-clinic-ink">
-                                                {log.user?.name ??
-                                                    "Public / System"}
-                                            </p>
-                                            {log.user?.email && (
-                                                <p className="mt-0.5 text-[12px] text-slate-400">
-                                                    {log.user.email}
-                                                </p>
-                                            )}
                                         </td>
                                         <td className="whitespace-nowrap px-7 py-5">
                                             <span
@@ -492,7 +463,7 @@ export default function AuditLogsIndex({
                                 {(logs.data ?? []).length === 0 && (
                                     <tr>
                                         <td
-                                            colSpan={5}
+                                            colSpan={4}
                                             className="px-7 py-16 text-center"
                                         >
                                             <p className="text-[16px] font-medium text-slate-500">
