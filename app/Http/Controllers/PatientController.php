@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Patient;
 use App\Models\ArchivedPatient;
+use App\Services\AuditLogger;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\DB;
 
@@ -68,7 +69,14 @@ class PatientController extends Controller
         // Normalize optional age values so they write cleanly to the database.
         $data['age'] = $data['age'] === '' ? 0 : $data['age'];
 
-        Patient::create($data);
+        $patient = Patient::create($data);
+
+        AuditLogger::record(
+            'created',
+            'patient',
+            $patient->id,
+            "Created patient \"{$patient->patient_name}\" (#{$patient->id})."
+        );
 
         return Redirect::route('patients.index')->with('success', 'Patient created.');
     }
@@ -277,7 +285,33 @@ class PatientController extends Controller
 
         $data['age'] = $data['age'] === '' ? 0 : $data['age'];
 
+        $before = $patient->only([
+            'patient_name',
+            'age',
+            'occupation',
+            'telephone',
+            'address',
+            'email',
+        ]);
+
         $patient->update($data);
+
+        $changes = AuditLogger::changes($before, $patient->only(array_keys($before)), [
+            'patient_name' => 'name',
+            'age' => 'age',
+            'occupation' => 'occupation',
+            'telephone' => 'contact number',
+            'address' => 'address',
+            'email' => 'email',
+        ]);
+
+        AuditLogger::record(
+            'updated',
+            'patient',
+            $patient->id,
+            "Updated patient \"{$patient->patient_name}\" (#{$patient->id})"
+                .($changes !== '' ? ": {$changes}." : ' (no field changes).')
+        );
 
         return Redirect::route('patients.index')->with('success', 'Patient updated.');
     }
@@ -288,7 +322,18 @@ class PatientController extends Controller
     public function destroy(string $id)
     {
         $patient = Patient::findOrFail($id);
+        $patientId = $patient->id;
+        $patientName = $patient->patient_name;
+
         $patient->delete();
+
+        AuditLogger::record(
+            'deleted',
+            'patient',
+            $patientId,
+            "Deleted patient \"{$patientName}\" (#{$patientId})."
+        );
+
         return Redirect::route('patients.index')->with('success', 'Patient deleted.');
     }
 
@@ -322,7 +367,16 @@ class PatientController extends Controller
         ]);
 
         // Remove original patient
+        $patientId = $patient->id;
+        $patientName = $patient->patient_name;
         $patient->delete();
+
+        AuditLogger::record(
+            'archived',
+            'patient',
+            $patientId,
+            "Archived patient \"{$patientName}\" (#{$patientId})."
+        );
 
         return Redirect::route('patients.index')->with('success', 'Patient archived successfully.');
     }
@@ -387,9 +441,17 @@ class PatientController extends Controller
             'email' => $arch->email ?? null,
         ];
 
-        Patient::create($data);
+        $patient = Patient::create($data);
+        $archivedId = $arch->id;
 
         $arch->delete();
+
+        AuditLogger::record(
+            'restored',
+            'patient',
+            $patient->id,
+            "Restored patient \"{$patient->patient_name}\" (#{$patient->id}) from archived record #{$archivedId}."
+        );
 
         return Redirect::route('archived-patients.index')->with('success', 'Patient restored.');
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -32,6 +33,17 @@ class AuthenticatedSessionController extends Controller
          $request->authenticate();
          $request->session()->regenerate();
 
+         $user = $request->user();
+
+         if ($user) {
+             AuditLogger::record(
+                 'login',
+                 'user',
+                 $user->id,
+                 'Signed in to the clinic workspace.'
+             );
+         }
+
          return redirect()->intended('/dashboard'); // send to Dashboard after login
     }
 
@@ -42,6 +54,17 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        $user = $request->user();
+
+        if ($user) {
+            AuditLogger::record(
+                'logout',
+                'user',
+                $user->id,
+                'Signed out of the clinic workspace.'
+            );
+        }
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();

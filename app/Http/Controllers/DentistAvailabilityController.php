@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DentistAvailability;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 use Inertia\Inertia;
@@ -112,7 +113,15 @@ class DentistAvailabilityController extends Controller
         // edit screen, where existing bookings must be preserved.
         $validated['is_closed'] = false;
 
-        DentistAvailability::create($validated);
+        $slot = DentistAvailability::create($validated);
+
+        AuditLogger::record(
+            'created',
+            'slot',
+            $slot->id,
+            'Opened slot for '.$this->auditDate($slot->availableDate())
+                ." from {$start} to {$end} (max {$slot->max_slots} patients)."
+        );
 
         return redirect()->back()->with('success', 'Daily slot created successfully.');
     }
@@ -186,7 +195,39 @@ class DentistAvailabilityController extends Controller
         $validated['start_time'] = $start;
         $validated['end_time']   = $end;
 
+        $before = [
+            'max_slots' => (int) $slot->max_slots,
+            'start_time' => $slot->startTime(),
+            'end_time' => $slot->endTime(),
+            'is_closed' => (bool) $slot->is_closed,
+            'notes' => $slot->notes,
+        ];
+
         $slot->update($validated);
+
+        $changes = AuditLogger::changes($before, [
+            'max_slots' => (int) $slot->max_slots,
+            'start_time' => $slot->startTime(),
+            'end_time' => $slot->endTime(),
+            'is_closed' => (bool) $slot->is_closed,
+            'notes' => $slot->notes,
+        ], [
+            'max_slots' => 'max patients',
+            'start_time' => 'start',
+            'end_time' => 'end',
+            'is_closed' => 'closed',
+            'notes' => 'notes',
+        ]);
+
+        if ($changes !== '') {
+            AuditLogger::record(
+                'updated',
+                'slot',
+                $slot->id,
+                'Updated slot for '.$this->auditDate($slot->availableDate())
+                    ." (#{$slot->id}): {$changes}."
+            );
+        }
 
         return redirect()->back()->with('success', 'Daily slot updated successfully.');
     }
@@ -203,7 +244,18 @@ class DentistAvailabilityController extends Controller
             ]);
         }
 
+        $slotId = $slot->id;
+        $date = $this->auditDate($slot->availableDate());
+        $hours = $slot->startTime().' to '.$slot->endTime();
+
         $slot->delete();
+
+        AuditLogger::record(
+            'deleted',
+            'slot',
+            $slotId,
+            "Deleted slot for {$date} ({$hours})."
+        );
 
         return redirect()->back()->with('success', 'Daily slot deleted successfully.');
     }
@@ -388,5 +440,17 @@ class DentistAvailabilityController extends Controller
             'end_time'          => $slot->end_time,
             'notes'             => $slot->notes,
         ]);
+    }
+
+    /**
+     * Human-readable date used in audit descriptions.
+     */
+    protected function auditDate(Carbon|string $date): string
+    {
+        try {
+            return Carbon::parse($date)->format('M j, Y');
+        } catch (\Throwable $exception) {
+            return (string) $date;
+        }
     }
 }

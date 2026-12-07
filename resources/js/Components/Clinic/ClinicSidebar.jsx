@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { CalendarDays, ChevronLeft, ChevronRight, Home, Settings, Users, X, CreditCard, Clock, BarChart3 } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Home, Settings, Users, X, CreditCard, Clock, BarChart3, ScrollText } from 'lucide-react';
 
 function ToothIcon(props) {
     return (
@@ -53,12 +53,21 @@ const NAV = [
         icon: Clock,
         isActive: (url) => url.startsWith('/slots'),
     },
+    {
+        label: 'Audit logs',
+        href: '/audit-logs',
+        icon: ScrollText,
+        adminOnly: true,
+        isActive: (url) => url.startsWith('/audit-logs'),
+    },
 ];
 
 export default function ClinicSidebar({ collapsed, onToggleCollapsed, mobileOpen, onCloseMobile }) {
     const { url, props } = usePage();
     const activeUrl = url.toLowerCase();
     const pending = Number(props.pendingAppointments ?? 0);
+    const isAdmin = Boolean(props.auth?.user?.is_admin);
+    const navItems = NAV.filter((item) => !item.adminOnly || isAdmin);
     const hideWhenCollapsed = collapsed ? 'lg:hidden' : '';
     const settingsActive = activeUrl.startsWith('/profile');
 
@@ -128,7 +137,7 @@ export default function ClinicSidebar({ collapsed, onToggleCollapsed, mobileOpen
                         </button>
                     )}
 
-                    {NAV.map((item) => {
+                    {navItems.map((item) => {
                         const Icon = item.icon;
                         const active = item.isActive(activeUrl);
 

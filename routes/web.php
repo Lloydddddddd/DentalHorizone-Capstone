@@ -2,8 +2,9 @@
 
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
+use App\Http\Controllers\AuditLogController;
+use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\PatientController;
 use App\Http\Controllers\ArchivedPatientController;
 use App\Http\Controllers\PatientVisitHistoryController;
@@ -86,6 +87,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
 
+    // Audit Logs (admin only)
+    Route::get('/audit-logs', [AuditLogController::class, 'index'])
+        ->middleware('can:view-audit-logs')
+        ->name('audit-logs.index');
+    Route::get('/audit-logs/export', [AuditLogController::class, 'export'])
+        ->middleware('can:view-audit-logs')
+        ->name('audit-logs.export');
+
     Route::get('/settings', fn () => Inertia::render('Settings/Index'))->name('settings.index');
 
     // Daily Slots Management (Admin)
@@ -102,9 +111,4 @@ require __DIR__.'/auth.php';
 | Logout
 |--------------------------------------------------------------------------
 */
-Route::post('/logout', function () {
-    Auth::logout();
-    request()->session()->invalidate();
-    request()->session()->regenerateToken();
-    return redirect('/');
-})->name('logout');
+Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');

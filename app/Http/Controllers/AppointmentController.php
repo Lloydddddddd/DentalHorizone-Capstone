@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\DentistAvailability;
 use App\Models\Patient;
 use App\Models\Service;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB; 
 use Illuminate\Validation\ValidationException;
@@ -321,6 +322,21 @@ class AppointmentController extends Controller
         // A visit created already marked cancelled should not keep a balance.
         $this->syncBillWithAppointmentStatus($appointment);
 
+        $appointment->loadMissing(['patient', 'services']);
+        $schedule = $appointment->getRawOriginal('next_appointment')
+            ?: $appointment->getRawOriginal('date_of_visit');
+        $serviceNames = $appointment->services->pluck('name')->join(', ') ?: 'No services';
+
+        AuditLogger::record(
+            'created',
+            'appointment',
+            $appointment->id,
+            "Booked appointment #{$appointment->id} for "
+                .($appointment->patient?->patient_name ?? 'Unknown patient')
+                .' on '.$this->auditDate($schedule)
+                .". Services: {$serviceNames}. Status: {$appointment->visit_status}."
+        );
+
         return redirect()->route('appointments.index');
     }
 
@@ -372,7 +388,9 @@ class AppointmentController extends Controller
          * slot (or the same time) at the same moment. All checks and the insert
          * happen inside one transaction.
          */
-        DB::transaction(function () use ($validated, $appointmentAt, $dateKey, $timeKey, $serviceIds, $totalDuration) {
+        $appointment = null;
+
+        DB::transaction(function () use ($validated, $appointmentAt, $dateKey, $timeKey, $serviceIds, $totalDuration, &$appointment) {
             $slot = DentistAvailability::whereDate('available_date', $dateKey)
                 ->lockForUpdate()
                 ->first();
@@ -475,6 +493,21 @@ class AppointmentController extends Controller
             $appointment->syncFinancialsFromBill();
         });
 
+        if ($appointment) {
+            $appointment->loadMissing(['patient', 'services']);
+            $serviceNames = $appointment->services->pluck('name')->join(', ') ?: 'No services';
+
+            AuditLogger::record(
+                'booked_online',
+                'appointment',
+                $appointment->id,
+                'Online booking for '
+                    .($appointment->patient?->patient_name ?? $validated['patient_name'])
+                    .' on '.$this->auditDate($appointment->getRawOriginal('next_appointment'))
+                    .". Services: {$serviceNames}. Status: {$appointment->visit_status}."
+            );
+        }
+
         return redirect()->back()->with('success', 'Your appointment request has been submitted!');
     }
 
@@ -486,12 +519,14 @@ class AppointmentController extends Controller
         ]);
 
         $appointment = Appointment::findOrFail($id);
+        $appointment->loadMissing(['patient', 'services']);
+        $previousSchedule = $appointment->getRawOriginal('next_appointment')
+            ?: $appointment->getRawOriginal('date_of_visit');
 
         $hasNextAppointment = ! empty($validated['next_appointment']);
         $scheduledAt = $hasNextAppointment
             ? Carbon::parse($validated['next_appointment'])
             : Carbon::parse($validated['date_of_visit']);
-        $appointment->loadMissing('services');
         $totalDuration = (int) $appointment->services->sum(
             fn (Service $service) => $service->effectiveDuration()
         );
@@ -530,6 +565,16 @@ class AppointmentController extends Controller
         $appointment->save();
 
         $this->syncBillWithAppointmentStatus($appointment);
+
+        AuditLogger::record(
+            'rescheduled',
+            'appointment',
+            $appointment->id,
+            "Rescheduled appointment #{$appointment->id} for "
+                .($appointment->patient?->patient_name ?? 'Unknown patient')
+                .' from '.$this->auditDate($previousSchedule)
+                .' to '.$this->auditDate($newAt).'.'
+        );
 
         return response()->json(['message' => 'Appointment rescheduled successfully']);
     }
@@ -572,6 +617,17 @@ class AppointmentController extends Controller
         $validated['balance'] = ($validated['debit'] ?? 0) - ($validated['credit'] ?? 0);
 
         $appointment = Appointment::findOrFail($id);
+        $appointment->loadMissing(['patient', 'services']);
+
+        $before = [
+            'schedule' => $appointment->getRawOriginal('next_appointment')
+                ?: $appointment->getRawOriginal('date_of_visit'),
+            'status' => $appointment->visit_status,
+            'services' => $appointment->services->pluck('name')->join(', ') ?: 'No services',
+            'debit' => (float) $appointment->debit,
+            'credit' => (float) $appointment->credit,
+            'balance' => (float) $appointment->balance,
+        ];
 
         $hasNextAppointment = ! empty($validated['next_appointment']);
         $scheduledAt   = $hasNextAppointment
@@ -622,6 +678,51 @@ class AppointmentController extends Controller
         // into the bill first, then let the status sync void/restore it.
         $appointment->syncBillFromFinancials();
         $this->syncBillWithAppointmentStatus($appointment);
+
+        $appointment->load('services');
+        $after = [
+            'schedule' => $appointment->getRawOriginal('next_appointment')
+                ?: $appointment->getRawOriginal('date_of_visit'),
+            'status' => $appointment->visit_status,
+            'services' => $appointment->services->pluck('name')->join(', ') ?: 'No services',
+            'debit' => (float) $appointment->debit,
+            'credit' => (float) $appointment->credit,
+            'balance' => (float) $appointment->balance,
+        ];
+
+        $changes = [];
+
+        if ((string) $before['schedule'] !== (string) $after['schedule']) {
+            $changes[] = 'schedule: '.$this->auditDate($before['schedule'])
+                .' → '.$this->auditDate($after['schedule']);
+        }
+
+        if ((string) $before['status'] !== (string) $after['status']) {
+            $changes[] = "status: {$before['status']} → {$after['status']}";
+        }
+
+        if ((string) $before['services'] !== (string) $after['services']) {
+            $changes[] = "services: {$before['services']} → {$after['services']}";
+        }
+
+        $financialChanges = AuditLogger::changes($before, $after, [
+            'debit' => 'debit',
+            'credit' => 'credit',
+            'balance' => 'balance',
+        ]);
+
+        if ($financialChanges !== '') {
+            $changes[] = $financialChanges;
+        }
+
+        AuditLogger::record(
+            'updated',
+            'appointment',
+            $appointment->id,
+            "Updated appointment #{$appointment->id} for "
+                .($appointment->patient?->patient_name ?? 'Unknown patient')
+                .($changes !== [] ? ': '.implode('; ', $changes).'.' : ' (no tracked field changes).')
+        );
 
         return redirect()->route('appointments.index')->with('success', 'Appointment updated successfully.');
     }
@@ -681,14 +782,29 @@ class AppointmentController extends Controller
         }
 
         $isCancelled = $appointment->visit_status === 'cancelled';
+        $appointment->loadMissing('patient');
+        $patientName = $appointment->patient?->patient_name ?? 'Unknown patient';
 
         foreach ($bills as $bill) {
+            $billNumber = $this->auditBillNumber($bill->id);
+
             if ($isCancelled) {
+                $wasCancelled = strtolower($bill->payment_status ?? '') === 'cancelled';
+
                 DB::table('bills')->where('id', $bill->id)->update([
                     'balance' => 0,
                     'payment_status' => 'cancelled',
                     'updated_at' => now(),
                 ]);
+
+                if (! $wasCancelled) {
+                    AuditLogger::record(
+                        'bill_voided',
+                        'bill',
+                        $bill->id,
+                        "Voided Bill #{$billNumber} for {$patientName} because appointment #{$appointment->id} was cancelled."
+                    );
+                }
 
                 continue;
             }
@@ -710,6 +826,13 @@ class AppointmentController extends Controller
                 'payment_status' => $status,
                 'updated_at' => now(),
             ]);
+
+            AuditLogger::record(
+                'bill_restored',
+                'bill',
+                $bill->id,
+                "Restored Bill #{$billNumber} for {$patientName} after appointment #{$appointment->id} was reactivated. Balance: {$this->auditMoney($balance)}."
+            );
         }
 
         // Mirror the resulting bill values back onto the appointment so both
@@ -720,10 +843,24 @@ class AppointmentController extends Controller
     public function cancel($id)
     {
         $appointment = Appointment::findOrFail($id);
+        $appointment->loadMissing('patient');
+        $previousStatus = $appointment->visit_status;
+        $hadBill = DB::table('bills')->where('appointment_id', $appointment->id)->exists();
+
         $appointment->visit_status = 'cancelled';
         $appointment->save();
 
         $this->syncBillWithAppointmentStatus($appointment);
+
+        AuditLogger::record(
+            'cancelled',
+            'appointment',
+            $appointment->id,
+            "Cancelled appointment #{$appointment->id} for "
+                .($appointment->patient?->patient_name ?? 'Unknown patient')
+                ." (previous status: {$previousStatus})."
+                .($hadBill ? ' Linked bill voided.' : '')
+        );
 
         return response()->json(['message' => 'Appointment cancelled successfully']);
     }
@@ -740,10 +877,32 @@ class AppointmentController extends Controller
         ]);
 
         $appointment = Appointment::findOrFail($id);
-        $appointment->visit_status = $validated['visit_status'];
+        $appointment->loadMissing('patient');
+        $previousStatus = $appointment->visit_status;
+        $newStatus = $validated['visit_status'];
+        $hadBill = DB::table('bills')->where('appointment_id', $appointment->id)->exists();
+
+        $appointment->visit_status = $newStatus;
         $appointment->save();
 
         $this->syncBillWithAppointmentStatus($appointment);
+
+        $billNote = '';
+        if ($hadBill && $newStatus === 'cancelled' && $previousStatus !== 'cancelled') {
+            $billNote = ' Linked bill voided.';
+        } elseif ($hadBill && $previousStatus === 'cancelled' && $newStatus !== 'cancelled') {
+            $billNote = ' Linked bill restored.';
+        }
+
+        AuditLogger::record(
+            'status_changed',
+            'appointment',
+            $appointment->id,
+            "Changed appointment #{$appointment->id} status for "
+                .($appointment->patient?->patient_name ?? 'Unknown patient')
+                .": {$previousStatus} → {$newStatus}."
+                .$billNote
+        );
 
         return response()->json([
             'message' => 'Appointment status updated successfully',
@@ -877,5 +1036,37 @@ class AppointmentController extends Controller
         );
 
         return $total > 0 ? $total : Service::DEFAULT_DURATION_MINUTES;
+    }
+
+    /**
+     * Human-readable date used in audit descriptions.
+     */
+    protected function auditDate($value): string
+    {
+        if (empty($value)) {
+            return 'no scheduled date';
+        }
+
+        try {
+            return Carbon::parse($value)->format('M j, Y g:i A');
+        } catch (\Throwable $exception) {
+            return (string) $value;
+        }
+    }
+
+    /**
+     * Display bill numbers consistently with the billing screens.
+     */
+    protected function auditBillNumber($billId): string
+    {
+        return str_pad((string) $billId, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Format a peso amount for audit descriptions.
+     */
+    protected function auditMoney($amount): string
+    {
+        return '₱'.number_format((float) $amount, 2);
     }
 }
