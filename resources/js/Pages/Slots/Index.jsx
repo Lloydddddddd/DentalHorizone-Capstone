@@ -7,10 +7,27 @@ import Modal from "@/Components/Modal";
 const FILTERS = [
     { key: "all", label: "All" },
     { key: "open", label: "Open" },
-    { key: "closed", label: "Closed" },
+    { key: "limited", label: "Limited" },
     { key: "full", label: "Full" },
+    { key: "closed", label: "Closed" },
     { key: "ended", label: "Ended" },
 ];
+
+/**
+ * Display metadata for each canonical slot status returned by the server.
+ * The filter tabs use the same keys, so a pill always lands in its own tab.
+ */
+const STATUS_META = {
+    open: { label: "Open", className: "bg-[#dcf2ec] text-[#1f7a63]" },
+    limited: { label: "Limited", className: "bg-[#fcefd7] text-[#a5620d]" },
+    full: { label: "Full", className: "bg-[#fbe5e5] text-[#c14848]" },
+    closed: { label: "Closed", className: "bg-slate-100 text-slate-600" },
+    ended: { label: "Ended", className: "bg-slate-100 text-slate-500" },
+};
+
+/** Older pages/tabs treated a finished date as "past"; show it as "ended". */
+const slotStatus = (slot) =>
+    slot.status === "past" ? "ended" : slot.status || "open";
 
 export default function Index({ slots = [], filters = {} }) {
     const { flash, errors } = usePage().props;
@@ -105,14 +122,9 @@ export default function Index({ slots = [], filters = {} }) {
     const createSlotCount = countSlots(createForm.data.start_time, createForm.data.end_time);
     const editSlotCount = countSlots(editForm.data.start_time, editForm.data.end_time);
 
-    // Filter logic (mirrors Billing)
+    // Filter logic: every tab reads the same server-computed status.
     const filteredSlots = slots.filter((slot) => {
-        const matchesTab =
-            activeTab === "all" ||
-            (activeTab === "closed" && slot.is_closed) ||
-            (activeTab === "open" && slot.status === "open") ||
-            (activeTab === "full" && slot.status === "full") ||
-            (activeTab === "ended" && slot.status === "ended");
+        const matchesTab = activeTab === "all" || slotStatus(slot) === activeTab;
 
         const haystack = `${slot.available_date} ${slot.notes || ""}`.toLowerCase();
         const matchesSearch = haystack.includes(search.toLowerCase());
@@ -121,44 +133,13 @@ export default function Index({ slots = [], filters = {} }) {
 
     // Shared status pill (matches Billing's getStatusPill)
     const getStatusPill = (slot) => {
-        if (slot.status === "past") {
-            return (
-                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-500">
-                    Past
-                </span>
-            );
-        }
-        if (slot.status === "ended") {
-            return (
-                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-500">
-                    Ended
-                </span>
-            );
-        }
-        if (slot.is_closed) {
-            return (
-                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-slate-100 text-slate-600">
-                    Closed
-                </span>
-            );
-        }
-        if (slot.remaining === 0) {
-            return (
-                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-[#fbe5e5] text-[#c14848]">
-                    Full
-                </span>
-            );
-        }
-        if (slot.remaining <= 3) {
-            return (
-                <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-[#fcefd7] text-[#a5620d]">
-                    Limited
-                </span>
-            );
-        }
+        const meta = STATUS_META[slotStatus(slot)] ?? STATUS_META.open;
+
         return (
-            <span className="inline-flex rounded-full px-3 py-1 text-[12px] font-semibold capitalize bg-[#dcf2ec] text-[#1f7a63]">
-                Open
+            <span
+                className={`inline-flex rounded-full px-3 py-1 text-[12px] font-semibold ${meta.className}`}
+            >
+                {meta.label}
             </span>
         );
     };
@@ -254,9 +235,15 @@ export default function Index({ slots = [], filters = {} }) {
                                     <tr>
                                         <td colSpan="7" className="px-7 py-16 text-center text-slate-400">
                                             <CalendarDays className="mx-auto mb-3 h-10 w-10 opacity-40" />
-                                            <p className="text-[15px]">No daily slots found.</p>
+                                            <p className="text-[15px]">
+                                                {slots.length === 0
+                                                    ? "No daily slots found."
+                                                    : `No ${activeTab === "all" ? "" : FILTERS.find((f) => f.key === activeTab)?.label.toLowerCase() + " "}slots match this filter.`}
+                                            </p>
                                             <p className="mt-1 text-[13px]">
-                                                Click “Add Day Slot” to create one.
+                                                {slots.length === 0
+                                                    ? "Click “Add Day Slot” to create one."
+                                                    : "Try a different status or clear the search."}
                                             </p>
                                         </td>
                                     </tr>
