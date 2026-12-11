@@ -34,26 +34,26 @@ class DentistAvailabilityController extends Controller
                 Carbon::parse($records->max('available_date'))->startOfDay()
             );
 
-        $today = Carbon::today();
-
-        $slots = $records->map(function (DentistAvailability $slot) use ($intervalsByDate, $today) {
+        $slots = $records->map(function (DentistAvailability $slot) use ($intervalsByDate) {
             $dateKey   = $slot->available_date->format('Y-m-d');
             $date      = $slot->availableDate();
             $intervals = $intervalsByDate[$dateKey] ?? [];
             $booked    = count($intervals);
             $remaining = $slot->remainingBookableSlots($intervals, null, $date);
 
-            if ($date->lt($today)) {
-                $status = 'past';
-            } elseif ($slot->is_closed) {
+            // One canonical status per slot. The page renders its pills and its
+            // filter tabs from this same value, so they can never disagree.
+            if ($slot->is_closed) {
                 $status = 'closed';
             } elseif (! $slot->hasFutureStartTime($date)) {
-                // Today, after the last start time: ended, not "fully booked".
+                // Past dates and today after the last start time have ended.
                 $status = 'ended';
-            } elseif ($remaining > 0) {
-                $status = 'open';
-            } else {
+            } elseif ($remaining <= 0) {
                 $status = 'full';
+            } elseif ($remaining <= 3) {
+                $status = 'limited';
+            } else {
+                $status = 'open';
             }
 
             return [
