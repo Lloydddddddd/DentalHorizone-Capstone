@@ -12,7 +12,7 @@ const FILTERS = [
     { key: "cancelled", label: "Cancelled" },
 ];
 
-export default function BillingIndex({ bills = [] }) {
+export default function BillingIndex({ bills = [], services = [] }) {
     const { props } = usePage();
     const flash = props.flash || {};
 
@@ -37,6 +37,7 @@ export default function BillingIndex({ bills = [] }) {
     const [adjustItems, setAdjustItems] = useState([]);
     const [adjustError, setAdjustError] = useState(null);
     const [adjustProcessing, setAdjustProcessing] = useState(false);
+    const [newServiceId, setNewServiceId] = useState("");
 
     // A cancelled appointment is always treated as cancelled for filtering,
     // even if its bill status is stale.
@@ -207,6 +208,38 @@ export default function BillingIndex({ bills = [] }) {
         newBalance - (parseFloat(paymentAmount) || 0)
     );
 
+    // Services offered for extra charges in Add Payment: the appointment's
+    // booked services plus any services added to this bill via Adjust Bill
+    // (which were never on the appointment), de-duplicated by service.
+    const paymentServices = (() => {
+        const booked = (selectedBill?.appointment_services || []).map(
+            (service) => ({ ...service, isAdded: false })
+        );
+        const bookedIds = new Set(booked.map((s) => Number(s.id)));
+        const added = [];
+
+        (selectedBill?.items || [])
+            .filter((item) => item.is_added_service)
+            .forEach((item) => {
+                const serviceId = Number(item.service_id);
+
+                if (
+                    !bookedIds.has(serviceId) &&
+                    !added.some((s) => Number(s.id) === serviceId)
+                ) {
+                    added.push({
+                        id: item.service_id,
+                        name: item.name,
+                        price: item.unit_price,
+                        note: null,
+                        isAdded: true,
+                    });
+                }
+            });
+
+        return [...booked, ...added];
+    })();
+
     /* ── Adjust bill (line item pricing) ─────────────────────────── */
     const openAdjust = (bill) => {
         setSelectedBill(bill);
@@ -219,10 +252,55 @@ export default function BillingIndex({ bills = [] }) {
                 qty: Number(item.qty) || 1,
                 pricing_type: item.pricing_type || "fixed",
                 unit_price: Number(item.unit_price) || 0,
+                isAddedService: !!item.is_added_service,
+                pendingDelete: false,
             }))
         );
         setAdjustError(null);
+        setNewServiceId("");
         setShowAdjustModal(true);
+    };
+
+    const removeAdjustItem = (index) => {
+        setAdjustItems((prev) => prev.filter((_, i) => i !== index));
+    };
+
+    // Mark/unmark a previously added (persisted) service for deletion when
+    // the adjustments are saved.
+    const togglePendingDelete = (index) => {
+        setAdjustItems((prev) =>
+            prev.map((item, i) =>
+                i === index
+                    ? { ...item, pendingDelete: !item.pendingDelete }
+                    : item
+            )
+        );
+    };
+
+    // Queue a newly performed service as a new line on this bill, instead of
+    // forcing a separate appointment for work already done at the visit.
+    const addNewAdjustService = () => {
+        const service = services.find(
+            (s) => String(s.id) === String(newServiceId)
+        );
+
+        if (!service) return;
+
+        setAdjustItems((prev) => [
+            ...prev,
+            {
+                id: null,
+                tempId: `new-${Date.now()}-${prev.length}`,
+                isNew: true,
+                service_id: service.id,
+                name: service.name,
+                description: null,
+                qty: 1,
+                pricing_type: service.pricing_type || "fixed",
+                unit_price: Number(service.price) || 0,
+            },
+        ]);
+        setNewServiceId("");
     };
 
     const setAdjustPrice = (index, value) => {
@@ -271,16 +349,18 @@ export default function BillingIndex({ bills = [] }) {
 
         return (
             <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-4"
+                key={item.id ?? item.tempId ?? item.index}
+                className={`flex flex-wrap items-center justify-between gap-4 ${
+                    item.pendingDelete ? "opacity-50" : ""
+                }`}
             >
                 <div className="min-w-0 flex-1">
                     <p
-                        className={
+                        className={`${
                             isExtra
                                 ? "text-[13px] font-medium text-clinic-ink"
                                 : "text-[14px] font-semibold text-clinic-ink"
-                        }
+                        } ${item.pendingDelete ? "line-through" : ""}`}
                     >
                         {isExtra ? item.description : item.name}
                     </p>
@@ -300,9 +380,11 @@ export default function BillingIndex({ bills = [] }) {
                                 {isFixed ? "Fixed" : "Variable"}
                             </span>
                         )}
-                        <span className="text-[12px] text-slate-400">
-                            Qty {item.qty}
-                        </span>
+                        {item.isNew && (
+                            <span className="rounded-full bg-[#e6f6f2] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#1f7a63]">
+                                New service
+                            </span>
+                        )}
                         {locked && (
                             <span className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-400">
                                 <Lock className="h-3 w-3" />
@@ -322,7 +404,7 @@ export default function BillingIndex({ bills = [] }) {
                             min="0"
                             step="0.01"
                             value={item.unit_price}
-                            disabled={locked || adjustProcessing}
+                            disabled={locked || item.pendingDelete || adjustProcessing}
                             onChange={(e) =>
                                 setAdjustPrice(item.index, e.target.value)
                             }
@@ -341,15 +423,50 @@ export default function BillingIndex({ bills = [] }) {
                             minimumFractionDigits: 2,
                         })}
                     </span>
+                    {item.isNew && (
+                        <button
+                            type="button"
+                            onClick={() => removeAdjustItem(item.index)}
+                            disabled={adjustProcessing}
+                            className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-red-600 disabled:opacity-50"
+                            aria-label={`Remove ${item.name}`}
+                        >
+                            <Trash2 className="h-4 w-4" />
+                        </button>
+                    )}
+                    {!item.isNew && !item.pendingDelete && (
+                        <button
+                            type="button"
+                            onClick={() => togglePendingDelete(item.index)}
+                            disabled={adjustProcessing}
+                            className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-red-600 disabled:opacity-50"
+                            aria-label={`Delete ${item.name}`}
+                            title="Delete this service when adjustments are saved"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                        </button>
+                    )}
+                    {item.pendingDelete && (
+                        <button
+                            type="button"
+                            onClick={() => togglePendingDelete(item.index)}
+                            disabled={adjustProcessing}
+                            className="rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-clinic-blue transition hover:bg-slate-100 disabled:opacity-50"
+                        >
+                            Undo delete
+                        </button>
+                    )}
                 </div>
             </div>
         );
     };
 
-    const adjustSubtotal = adjustItems.reduce(
-        (sum, item) => sum + (Number(item.unit_price) || 0) * item.qty,
-        0
-    );
+    const adjustSubtotal = adjustItems
+        .filter((item) => !item.pendingDelete)
+        .reduce(
+            (sum, item) => sum + (Number(item.unit_price) || 0) * item.qty,
+            0
+        );
     const adjustDiscount = Number(selectedBill?.discount) || 0;
     const adjustTotal = Math.max(0, adjustSubtotal - adjustDiscount);
     const adjustPaid = Number(selectedBill?.amount_paid) || 0;
@@ -364,10 +481,22 @@ export default function BillingIndex({ bills = [] }) {
         router.put(
             route("billing.items", selectedBill.id),
             {
-                items: adjustItems.map((item) => ({
-                    id: item.id,
-                    unit_price: Number(item.unit_price) || 0,
-                })),
+                items: adjustItems
+                    .filter((item) => !item.isNew && !item.pendingDelete)
+                    .map((item) => ({
+                        id: item.id,
+                        unit_price: Number(item.unit_price) || 0,
+                    })),
+                deleted_item_ids: adjustItems
+                    .filter((item) => !item.isNew && item.pendingDelete)
+                    .map((item) => item.id),
+                new_items: adjustItems
+                    .filter((item) => item.isNew)
+                    .map((item) => ({
+                        service_id: item.service_id,
+                        quantity: 1,
+                        unit_price: Number(item.unit_price) || 0,
+                    })),
             },
             {
                 preserveScroll: true,
@@ -376,8 +505,15 @@ export default function BillingIndex({ bills = [] }) {
                     setAdjustProcessing(false);
                 },
                 onError: (errs) => {
+                    const nestedNewItemError = Object.entries(errs).find(
+                        ([key]) =>
+                            key.startsWith("new_items") ||
+                            key.startsWith("deleted_item_ids")
+                    )?.[1];
+
                     setAdjustError(
                         errs.items ||
+                            nestedNewItemError ||
                             errs.message ||
                             "Unable to update the bill. Please try again."
                     );
@@ -510,7 +646,7 @@ export default function BillingIndex({ bills = [] }) {
                                                 >
                                                     View <ChevronRight className="h-4 w-4" />
                                                 </button>
-                                                {!bill.is_cancelled && bill.items?.length > 0 && (
+                                                {!bill.is_cancelled && getBillStatus(bill) !== "paid" && bill.items?.length > 0 && (
                                                     <button
                                                         onClick={() => openAdjust(bill)}
                                                         className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-clinic-line bg-white px-4 text-[13px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
@@ -783,12 +919,12 @@ export default function BillingIndex({ bills = [] }) {
                                         Services availed
                                     </label>
                                     <span className="text-[12px] text-slate-400">
-                                        {(selectedBill.appointment_services || []).length} service(s)
+                                        {paymentServices.length} service(s)
                                     </span>
                                 </div>
 
                                 <div className="space-y-3">
-                                    {(selectedBill.appointment_services || []).map((service) => {
+                                    {paymentServices.map((service) => {
                                         const pendingCharges = extraCharges
                                             .map((charge, index) => ({ charge, index }))
                                             .filter(
@@ -830,6 +966,11 @@ export default function BillingIndex({ bills = [] }) {
                                                                 ? ` · ${service.note}`
                                                                 : ""}
                                                         </p>
+                                                        {service.isAdded && (
+                                                            <span className="mt-1 inline-block rounded-full bg-[#e6f6f2] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#1f7a63]">
+                                                                Added service
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <button
                                                         type="button"
@@ -964,8 +1105,7 @@ export default function BillingIndex({ bills = [] }) {
                                         );
                                     })}
 
-                                    {(selectedBill.appointment_services || [])
-                                        .length === 0 && (
+                                    {paymentServices.length === 0 && (
                                         <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-[13px] text-slate-400">
                                             No services are linked to this
                                             appointment.
@@ -1187,6 +1327,57 @@ export default function BillingIndex({ bills = [] }) {
                                         )}
                                     </div>
                                 ))}
+                            </div>
+
+                            <div className="mt-5 rounded-xl border border-dashed border-clinic-line bg-slate-50/60 px-4 py-3.5">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                    Add a service performed
+                                </p>
+                                <p className="mt-1 text-[12px] text-slate-500">
+                                    Something was done at this visit that
+                                    wasn&rsquo;t booked? Add it here — it&rsquo;s
+                                    billed on this bill, no new appointment
+                                    needed.
+                                </p>
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                    <select
+                                        value={newServiceId}
+                                        onChange={(e) =>
+                                            setNewServiceId(e.target.value)
+                                        }
+                                        disabled={adjustProcessing}
+                                        className="min-w-0 flex-1 rounded-xl border border-clinic-line bg-white px-3 py-2.5 text-[14px] text-clinic-ink focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15 disabled:opacity-50"
+                                        aria-label="Service to add to this bill"
+                                    >
+                                        <option value="">
+                                            Select a service…
+                                        </option>
+                                        {services.map((service) => (
+                                            <option
+                                                key={service.id}
+                                                value={service.id}
+                                            >
+                                                {service.name} — ₱
+                                                {Number(
+                                                    service.price
+                                                ).toLocaleString(undefined, {
+                                                    minimumFractionDigits: 2,
+                                                })}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={addNewAdjustService}
+                                        disabled={
+                                            !newServiceId || adjustProcessing
+                                        }
+                                        className="inline-flex items-center gap-1.5 rounded-xl bg-clinic-navy px-4 py-2.5 text-[13px] font-semibold text-white transition hover:bg-[#0f3a5c] disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        <Plus className="h-4 w-4" />
+                                        Add service
+                                    </button>
+                                </div>
                             </div>
 
                             {adjustItems.some(
