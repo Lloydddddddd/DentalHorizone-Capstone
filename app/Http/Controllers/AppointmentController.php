@@ -7,10 +7,10 @@ use App\Models\DentistAvailability;
 use App\Models\Patient;
 use App\Models\Service;
 use App\Services\AuditLogger;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB; 
-use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AppointmentController extends Controller
 {
@@ -24,10 +24,10 @@ class AppointmentController extends Controller
         $tab = $request->input('tab');
         if ($tab === 'upcoming') {
             $query->whereRaw("{$appointmentAt} > ?", [$now->toDateTimeString()])
-                  ->where('visit_status', '!=', 'cancelled');
+                ->where('visit_status', '!=', 'cancelled');
         } elseif ($tab === 'missed') {
             $query->whereRaw("{$appointmentAt} < ?", [$now->toDateTimeString()])
-                  ->where('visit_status', '!=', 'cancelled');
+                ->where('visit_status', '!=', 'cancelled');
         }
 
         if ($request->filled('search')) {
@@ -47,11 +47,11 @@ class AppointmentController extends Controller
         $appointments->through(fn (Appointment $a) => $this->mapAppointment($a));
 
         return inertia('Appointments/Pages/Index', [
-            'appointments'     => $appointments,
+            'appointments' => $appointments,
             'appointmentStats' => $this->buildStats(),
-            'patients'         => $this->patientOptions(),
-            'services'         => $this->serviceOptions(),
-            'filters'          => $request->only(['search', 'status', 'tab', 'sort', 'direction']),
+            'patients' => $this->patientOptions(),
+            'services' => $this->serviceOptions(),
+            'filters' => $request->only(['search', 'status', 'tab', 'sort', 'direction']),
         ]);
     }
 
@@ -81,11 +81,11 @@ class AppointmentController extends Controller
         $appointments->through(fn (Appointment $a) => $this->mapAppointment($a));
 
         return inertia('Appointments/Pages/Upcoming', [
-            'appointments'     => $appointments,
+            'appointments' => $appointments,
             'appointmentStats' => $this->buildStats(),
-            'patients'         => $this->patientOptions(),
-            'services'         => $this->serviceOptions(),
-            'filters'          => $request->only(['search', 'status']),
+            'patients' => $this->patientOptions(),
+            'services' => $this->serviceOptions(),
+            'filters' => $request->only(['search', 'status']),
         ]);
     }
 
@@ -115,18 +115,18 @@ class AppointmentController extends Controller
         $appointments->through(fn (Appointment $a) => $this->mapAppointment($a));
 
         return inertia('Appointments/Pages/Missed', [
-            'appointments'     => $appointments,
+            'appointments' => $appointments,
             'appointmentStats' => $this->buildStats(),
-            'patients'         => $this->patientOptions(),
-            'services'         => $this->serviceOptions(),
-            'filters'          => $request->only(['search', 'status']),
+            'patients' => $this->patientOptions(),
+            'services' => $this->serviceOptions(),
+            'filters' => $request->only(['search', 'status']),
         ]);
     }
 
     protected function mapAppointment(Appointment $appt): array
     {
         $rawNextAppointment = $appt->getRawOriginal('next_appointment');
-        $rawDateOfVisit     = $appt->getRawOriginal('date_of_visit');
+        $rawDateOfVisit = $appt->getRawOriginal('date_of_visit');
 
         $serviceNames = $appt->services->isNotEmpty()
             ? $appt->services->pluck('name')->join(', ')
@@ -135,38 +135,38 @@ class AppointmentController extends Controller
         $balance = is_null($appt->balance) ? 0.0 : (float) $appt->balance;
 
         return [
-            'id'                    => $appt->id,
-            'patient_id'            => $appt->patient_id,
-            'complaint'             => $appt->complaint,
-            'date_of_visit'         => $rawDateOfVisit,
-            'date_of_visit_raw'     => $rawDateOfVisit,
-            'date_of_visit_input'   => $rawDateOfVisit
+            'id' => $appt->id,
+            'patient_id' => $appt->patient_id,
+            'complaint' => $appt->complaint,
+            'date_of_visit' => $rawDateOfVisit,
+            'date_of_visit_raw' => $rawDateOfVisit,
+            'date_of_visit_input' => $rawDateOfVisit
                 ? Carbon::parse($rawDateOfVisit)->format('Y-m-d\TH:i')
                 : null,
-            'next_appointment'      => $rawNextAppointment,
-            'next_appointment_raw'  => $rawNextAppointment ?: $rawDateOfVisit,
+            'next_appointment' => $rawNextAppointment,
+            'next_appointment_raw' => $rawNextAppointment ?: $rawDateOfVisit,
             'next_appointment_input' => $rawNextAppointment
                 ? Carbon::parse($rawNextAppointment)->format('Y-m-d\TH:i')
                 : null,
-            'visit_status'          => $appt->visit_status,
-            'appointment_status'    => $appt->appointment_status ?? $appt->visit_status,
-            'note'                  => $appt->note,
-            'debit'                 => (float) $appt->debit,
-            'credit'                => (float) $appt->credit,
-            'balance'               => $balance,
-            'patient_name'          => $appt->patient?->patient_name ?? '—',
-            'patient_phone'         => $appt->patient?->telephone,
-            'service'               => $serviceNames,
-            'services'              => $appt->services->map(fn (Service $service) => [
-                'id'               => $service->id,
-                'name'             => $service->name,
-                'price'            => (float) $service->price,
+            'visit_status' => $appt->visit_status,
+            'appointment_status' => $appt->appointment_status ?? $appt->visit_status,
+            'note' => $appt->note,
+            'debit' => (float) $appt->debit,
+            'credit' => (float) $appt->credit,
+            'balance' => $balance,
+            'patient_name' => $appt->patient?->patient_name ?? '—',
+            'patient_phone' => $appt->patient?->telephone,
+            'service' => $serviceNames,
+            'services' => $appt->services->map(fn (Service $service) => [
+                'id' => $service->id,
+                'name' => $service->name,
+                'price' => (float) $service->price,
                 'duration_minutes' => $service->effectiveDuration(),
-                'note'             => $service->pivot?->note,
-                'teeth'            => $this->decodeTeeth($service->pivot?->teeth),
+                'note' => $service->pivot?->note,
+                'teeth' => $this->decodeTeeth($service->pivot?->teeth),
             ])->values()->all(),
-            'fullComplaint'         => $appt->complaint,
-            'fullNote'              => $appt->note,
+            'fullComplaint' => $appt->complaint,
+            'fullNote' => $appt->note,
         ];
     }
 
@@ -175,38 +175,38 @@ class AppointmentController extends Controller
         $now = Carbon::now();
 
         $dayStart = $now->copy()->startOfDay();
-        $dayEnd   = $now->copy()->endOfDay();
-        $weekEnd  = $now->copy()->addDays(7)->endOfDay();
+        $dayEnd = $now->copy()->endOfDay();
+        $weekEnd = $now->copy()->addDays(7)->endOfDay();
 
         $today = Appointment::whereRaw('COALESCE(next_appointment, date_of_visit) BETWEEN ? AND ?', [
-                $dayStart->toDateTimeString(),
-                $dayEnd->toDateTimeString(),
-            ])
+            $dayStart->toDateTimeString(),
+            $dayEnd->toDateTimeString(),
+        ])
             ->where('visit_status', '!=', 'cancelled')
             ->count();
 
         $remainingToday = Appointment::whereRaw('COALESCE(next_appointment, date_of_visit) BETWEEN ? AND ?', [
-                $dayStart->toDateTimeString(),
-                $dayEnd->toDateTimeString(),
-            ])
+            $dayStart->toDateTimeString(),
+            $dayEnd->toDateTimeString(),
+        ])
             ->whereIn('visit_status', ['pending', 'confirmed'])
             ->whereRaw('COALESCE(next_appointment, date_of_visit) > ?', [$now->toDateTimeString()])
             ->count();
 
         $upcoming = Appointment::whereRaw('COALESCE(next_appointment, date_of_visit) BETWEEN ? AND ?', [
-                $now->toDateTimeString(),
-                $weekEnd->toDateTimeString(),
-            ])
+            $now->toDateTimeString(),
+            $weekEnd->toDateTimeString(),
+        ])
             ->where('visit_status', '!=', 'cancelled')
             ->count();
 
         $pending = Appointment::where('visit_status', 'pending')->count();
 
         return [
-            'today'            => $today,
-            'remaining_today'  => $remainingToday,
-            'upcoming'         => $upcoming,
-            'pending'          => $pending,
+            'today' => $today,
+            'remaining_today' => $remainingToday,
+            'upcoming' => $upcoming,
+            'pending' => $pending,
         ];
     }
 
@@ -253,7 +253,7 @@ class AppointmentController extends Controller
         // availability data as the public booking page. Past dates are exempt
         // so staff can still back-fill visit history.
         $hasNextAppointment = ! empty($validated['next_appointment']);
-        $scheduledAt  = $hasNextAppointment
+        $scheduledAt = $hasNextAppointment
             ? Carbon::parse($validated['next_appointment'])
             : Carbon::parse($validated['date_of_visit']);
         $scheduleField = $hasNextAppointment ? 'next_appointment' : 'date_of_visit';
@@ -343,22 +343,32 @@ class AppointmentController extends Controller
     public function publicStore(Request $request)
     {
         $validated = $request->validate([
-            'patient_name'   => 'required|string|max:100',
-            'email'          => 'required|email|max:100',
-            'telephone'      => 'required|string|max:50',
-            'age'            => 'required|integer|min:0',
-            'occupation'     => 'nullable|string|max:100',
-            'address'        => 'nullable|string|max:200',
+            'patient_name' => 'required|string|max:100',
+            'email' => 'required|email|max:100',
+            'telephone' => 'required|string|max:50',
+            'age' => 'required|integer|min:0',
+            'occupation' => 'nullable|string|max:100',
+            'address' => 'nullable|string|max:200',
             'next_appointment' => 'required|date_format:Y-m-d\TH:i',
-            'services'       => 'required|array|min:1',
-            'services.*'     => 'exists:services,id',
-            'complaint'      => 'nullable|string|max:200',
-            'note'           => 'nullable|string|max:500',
+            'services' => 'required|array|min:1',
+            'services.*' => 'exists:services,id',
+            'complaint' => 'nullable|string|max:200',
+            'note' => 'nullable|string|max:500',
         ]);
 
+        // One booking per email: an address already registered to a patient
+        // cannot be used to book again. The booker must use a different
+        // email address (staff can still book for returning patients from
+        // the staff Appointments module).
+        if ($this->emailIsRegistered($validated['email'])) {
+            throw ValidationException::withMessages([
+                'email' => 'This email is already being used. Please use a different email address to book an appointment.',
+            ]);
+        }
+
         $appointmentAt = Carbon::createFromFormat('Y-m-d\TH:i', $validated['next_appointment'])->seconds(0);
-        $dateKey       = $appointmentAt->toDateString();
-        $timeKey       = $appointmentAt->format('H:i');
+        $dateKey = $appointmentAt->toDateString();
+        $timeKey = $appointmentAt->format('H:i');
 
         if ($appointmentAt->lte(Carbon::now())) {
             throw ValidationException::withMessages([
@@ -425,35 +435,42 @@ class AppointmentController extends Controller
                 ]);
             }
 
-            // Reuse an existing patient with the same email, but never let a
-            // public booking overwrite the stored record. occupation/address
+            // Re-check inside the transaction: a simultaneous booking may
+            // have registered this email after the outer check ran.
+            if ($this->emailIsRegistered($validated['email'])) {
+                throw ValidationException::withMessages([
+                    'email' => 'This email is already being used. Please use a different email address to book an appointment.',
+                ]);
+            }
+
+            // Create the patient for this new email. occupation/address
             // are NOT NULL in the schema, so default them to empty strings.
             $patient = Patient::firstOrCreate(
                 ['email' => $validated['email']],
                 [
                     'patient_name' => $validated['patient_name'],
-                    'telephone'    => $validated['telephone'],
-                    'age'          => $validated['age'],
-                    'occupation'   => $validated['occupation'] ?? '',
-                    'address'      => $validated['address'] ?? '',
+                    'telephone' => $validated['telephone'],
+                    'age' => $validated['age'],
+                    'occupation' => $validated['occupation'] ?? '',
+                    'address' => $validated['address'] ?? '',
                 ]
             );
 
             $appointment = Appointment::create([
-                'patient_id'      => $patient->id,
-                'complaint'       => $validated['complaint'] ?? null,
-                'date_of_visit'   => null,
-                'next_appointment'=> $appointmentAt,
-                'visit_status'    => 'pending',
-                'debit'           => 0,
-                'credit'          => 0,
-                'balance'         => 0,
-                'note'            => $validated['note'] ?? null,
+                'patient_id' => $patient->id,
+                'complaint' => $validated['complaint'] ?? null,
+                'date_of_visit' => null,
+                'next_appointment' => $appointmentAt,
+                'visit_status' => 'pending',
+                'debit' => 0,
+                'credit' => 0,
+                'balance' => 0,
+                'note' => $validated['note'] ?? null,
             ]);
 
             foreach ($serviceIds as $srvId) {
                 $appointment->services()->attach($srvId, [
-                    'note'  => null
+                    'note' => null,
                 ]);
             }
 
@@ -538,7 +555,7 @@ class AppointmentController extends Controller
         if ($scheduledAt->isFuture()) {
             $rawOriginal = $appointment->getRawOriginal('next_appointment')
                 ?: $appointment->getRawOriginal('date_of_visit');
-            $originalAt  = $rawOriginal ? Carbon::parse($rawOriginal) : null;
+            $originalAt = $rawOriginal ? Carbon::parse($rawOriginal) : null;
 
             if ($error = $this->scheduledSlotError($scheduledAt, $appointment->id, $originalAt, $hasNextAppointment, $totalDuration)) {
                 return response()->json(['message' => $error], 422);
@@ -585,7 +602,7 @@ class AppointmentController extends Controller
 
         return inertia('Appointments/Pages/Edit', [
             'appointment' => $appointment,
-            'services' => \App\Models\Service::all(),
+            'services' => Service::all(),
         ]);
     }
 
@@ -630,7 +647,7 @@ class AppointmentController extends Controller
         ];
 
         $hasNextAppointment = ! empty($validated['next_appointment']);
-        $scheduledAt   = $hasNextAppointment
+        $scheduledAt = $hasNextAppointment
             ? Carbon::parse($validated['next_appointment'])
             : Carbon::parse($validated['date_of_visit']);
         $scheduleField = $hasNextAppointment ? 'next_appointment' : 'date_of_visit';
@@ -639,7 +656,7 @@ class AppointmentController extends Controller
         if ($scheduledAt->isFuture()) {
             $rawOriginal = $appointment->getRawOriginal('next_appointment')
                 ?: $appointment->getRawOriginal('date_of_visit');
-            $originalAt  = $rawOriginal ? Carbon::parse($rawOriginal) : null;
+            $originalAt = $rawOriginal ? Carbon::parse($rawOriginal) : null;
 
             if ($error = $this->scheduledSlotError($scheduledAt, $appointment->id, $originalAt, $hasNextAppointment, $totalDuration)) {
                 return redirect()->back()->withErrors([
@@ -731,6 +748,11 @@ class AppointmentController extends Controller
      * Keep only valid Universal Numbering System tooth numbers (1-32),
      * de-duplicated and sorted.
      */
+    protected function emailIsRegistered(string $email): bool
+    {
+        return Patient::whereRaw('LOWER(TRIM(email)) = ?', [mb_strtolower(trim($email))])->exists();
+    }
+
     protected function normalizeTeeth(array $teeth = []): array
     {
         return collect($teeth)
@@ -910,7 +932,9 @@ class AppointmentController extends Controller
     }
 
     public function create() {}
+
     public function show(string $id) {}
+
     public function destroy(string $id) {}
 
     /**
@@ -920,7 +944,7 @@ class AppointmentController extends Controller
     {
         return Appointment::query()->where(function ($query) {
             $query->whereNull('visit_status')
-                  ->orWhereNotIn('visit_status', ['cancelled', 'Canceled', 'CANCELLED']);
+                ->orWhereNotIn('visit_status', ['cancelled', 'Canceled', 'CANCELLED']);
         });
     }
 
@@ -931,16 +955,16 @@ class AppointmentController extends Controller
      * is fine. Uses the same occupancy data as the public booking page so a
      * staff edit can never double-book a time the public page considers taken.
      *
-     * @param  Carbon       $at              The date/time being scheduled.
-     * @param  int|null     $ignoreId        Appointment being moved, excluded from conflicts.
-     * @param  Carbon|null  $ignoreDate      The appointment's current date, so moving
-     *                                        within an already-full day is still allowed.
-     * @param  bool         $requireSchedule Whether the time must be an admin-opened
-     *                                        bookable slot. False for date_of_visit
-     *                                        walk-in records, which only need to avoid
-     *                                        clashing with an existing booking.
-     * @param  int|null     $durationMinutes How long the visit occupies the dentist,
-     *                                        in minutes. Defaults to a single slot.
+     * @param  Carbon  $at  The date/time being scheduled.
+     * @param  int|null  $ignoreId  Appointment being moved, excluded from conflicts.
+     * @param  Carbon|null  $ignoreDate  The appointment's current date, so moving
+     *                                   within an already-full day is still allowed.
+     * @param  bool  $requireSchedule  Whether the time must be an admin-opened
+     *                                 bookable slot. False for date_of_visit
+     *                                 walk-in records, which only need to avoid
+     *                                 clashing with an existing booking.
+     * @param  int|null  $durationMinutes  How long the visit occupies the dentist,
+     *                                     in minutes. Defaults to a single slot.
      */
     protected function scheduledSlotError(
         Carbon $at,
@@ -959,7 +983,7 @@ class AppointmentController extends Controller
         }
 
         $startMinutes = ($at->hour * 60) + $at->minute;
-        $endMinutes   = $startMinutes + $durationMinutes;
+        $endMinutes = $startMinutes + $durationMinutes;
 
         $slot = $requireSchedule
             ? DentistAvailability::whereDate('available_date', $dateKey)->first()

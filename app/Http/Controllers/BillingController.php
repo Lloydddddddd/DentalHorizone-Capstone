@@ -2,13 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Inertia\Inertia;
-use Carbon\Carbon;
 use App\Models\Appointment;
 use App\Services\AuditLogger;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
 
 class BillingController extends Controller
 {
@@ -30,11 +30,14 @@ class BillingController extends Controller
 
         // Format of the data
         $formattedBills = $bills->map(function ($bill) {
-            
-            // Get the specific items 
+
+            // Get the specific items
             $items = DB::table('bill_items')
                 ->join('services', 'bill_items.service_id', '=', 'services.id')
                 ->where('bill_items.bill_id', $bill->id)
+                // Deterministic headline service: the earliest line on the
+                // bill (the originally booked service) comes first.
+                ->orderBy('bill_items.id')
                 ->select(
                     'bill_items.id as item_id',
                     'bill_items.service_id',
@@ -44,13 +47,15 @@ class BillingController extends Controller
                     'bill_items.quantity as qty',
                     'bill_items.unit_price',
                     'bill_items.subtotal',
-                    'bill_items.teeth'
+                    'bill_items.teeth',
+                    'bill_items.is_added_service'
                 )
                 ->get()
                 ->map(function ($item) {
                     $item->teeth = $item->teeth
                         ? (json_decode($item->teeth, true) ?: [])
                         : [];
+                    $item->is_added_service = (bool) ($item->is_added_service ?? false);
 
                     return $item;
                 });
@@ -113,11 +118,22 @@ class BillingController extends Controller
             ];
         });
 
+        // Catalog options for the Adjust-bill "add a service" picker.
+        $services = DB::table('services')
+            ->select('id', 'name', 'price', 'pricing_type')
+            ->orderBy('name')
+            ->get()
+            ->map(function ($service) {
+                $service->price = (float) $service->price;
+
+                return $service;
+            });
+
         return Inertia::render('Billing/Index', [
-            'bills' => $formattedBills
+            'bills' => $formattedBills,
+            'services' => $services,
         ]);
     }
-
 
     public function recordPayment(Request $request, $billId)
     {
@@ -159,22 +175,43 @@ class BillingController extends Controller
             ]);
         }
 
+        // A paid bill is settled and final: no further payments or extra
+        // charges may reopen its balance (mirrors the updateItems guard).
+        if (strtolower($bill->payment_status ?? '') === 'paid') {
+            return back()->withErrors([
+                'message' => 'This bill is already paid in full and cannot receive payments or extra charges.',
+            ]);
+        }
+
         $extraCharges = $validated['extra_charges'] ?? [];
         $extraChargeCount = count($extraCharges);
         $extraChargeTotal = round((float) collect($extraCharges)->sum('amount'), 2);
 
         // Extra charges must point at a service that belongs to this
-        // appointment; otherwise they would show up under an unrelated service.
+        // appointment, or one already on this bill (e.g. added through
+        // Adjust Bill); otherwise they would show up under an unrelated service.
         $appointmentServiceIds = DB::table('appointment_service')
             ->where('appointment_id', $bill->appointment_id)
             ->pluck('service_id')
             ->map(fn ($id) => (int) $id)
             ->all();
 
+        $billServiceIds = DB::table('bill_items')
+            ->where('bill_id', $bill->id)
+            ->where('is_added_service', true)
+            ->pluck('service_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $allowedServiceIds = array_values(array_unique(array_merge(
+            $appointmentServiceIds,
+            $billServiceIds
+        )));
+
         foreach ($extraCharges as $index => $charge) {
-            if (! in_array((int) $charge['service_id'], $appointmentServiceIds, true)) {
+            if (! in_array((int) $charge['service_id'], $allowedServiceIds, true)) {
                 return back()->withErrors([
-                    "extra_charges.$index.service_id" => 'The selected service is not part of this appointment.',
+                    "extra_charges.$index.service_id" => 'The selected service is not part of this appointment or bill.',
                 ]);
             }
         }
@@ -332,9 +369,19 @@ class BillingController extends Controller
     public function updateItems(Request $request, $billId)
     {
         $validated = $request->validate([
-            'items'              => 'required|array|min:1',
-            'items.*.id'         => 'required|integer|exists:bill_items,id',
+            'items' => 'nullable|array',
+            'items.*.id' => 'required|integer|exists:bill_items,id',
             'items.*.unit_price' => 'required|numeric|min:0',
+            // Services actually performed but not originally booked can be
+            // added to this bill instead of forcing a new appointment.
+            'new_items' => 'nullable|array|max:50',
+            'new_items.*.service_id' => 'required|integer|exists:services,id',
+            'new_items.*.quantity' => 'nullable|integer|min:1|max:100',
+            'new_items.*.unit_price' => 'required|numeric|min:0',
+            // Lines may be removed in Adjust Bill (e.g. a service added by
+            // mistake, or one that was not actually performed).
+            'deleted_item_ids' => 'nullable|array|max:50',
+            'deleted_item_ids.*' => 'required|integer|exists:bill_items,id',
         ]);
 
         $bill = DB::table('bills')->where('id', $billId)->first();
@@ -363,6 +410,15 @@ class BillingController extends Controller
             ]);
         }
 
+        // A paid bill is settled and final. Adjusting its prices would either
+        // reopen a balance the patient was told is settled, or silently
+        // overstate/understate what was actually paid.
+        if (strtolower($bill->payment_status ?? '') === 'paid') {
+            return back()->withErrors([
+                'message' => 'A paid bill cannot be adjusted. Paid bills are final; please contact an administrator if this payment needs correction.',
+            ]);
+        }
+
         $billItems = DB::table('bill_items')
             ->join('services', 'bill_items.service_id', '=', 'services.id')
             ->where('bill_items.bill_id', $bill->id)
@@ -371,16 +427,38 @@ class BillingController extends Controller
                 'bill_items.description',
                 'bill_items.quantity',
                 'bill_items.unit_price',
+                'bill_items.is_added_service',
                 'services.name',
                 'services.pricing_type'
             )
             ->get()
             ->keyBy('id');
 
+        $deletes = [];
+        $removedServices = [];
+
+        foreach (array_unique($validated['deleted_item_ids'] ?? []) as $deletedId) {
+            $item = $billItems->get($deletedId);
+
+            if (! $item) {
+                return back()->withErrors([
+                    'items' => 'One of the selected line items does not belong to this bill.',
+                ]);
+            }
+
+            $deletes[] = $item->id;
+            $removedServices[] = ($item->name ?: 'Bill item')
+                .' ×'.(int) $item->quantity
+                ." ({$this->auditMoney((float) $item->unit_price * (int) $item->quantity)})";
+        }
+
         $updates = [];
         $priceChanges = [];
 
-        foreach ($validated['items'] as $row) {
+        foreach ($validated['items'] ?? [] as $row) {
+            if (in_array($row['id'], $deletes, true)) {
+                continue;
+            }
             $item = $billItems->get($row['id']);
 
             if (! $item) {
@@ -412,31 +490,107 @@ class BillingController extends Controller
             }
 
             $updates[] = [
-                'id'         => $item->id,
+                'id' => $item->id,
                 'unit_price' => $newPrice,
-                'subtotal'   => round($newPrice * (int) $item->quantity, 2),
+                'subtotal' => round($newPrice * (int) $item->quantity, 2),
             ];
         }
 
-        DB::transaction(function () use ($bill, $updates) {
+        // Newly performed services become new line items on this bill. Fixed
+        // pricing is locked to the current catalog price; variable-priced
+        // services use the price entered in the adjust dialog.
+        $inserts = [];
+        $addedServices = [];
+        $newItemRows = $validated['new_items'] ?? [];
+
+        if ($newItemRows !== []) {
+            $catalog = DB::table('services')
+                ->whereIn('id', collect($newItemRows)->pluck('service_id')->all())
+                ->select('id', 'name', 'price', 'pricing_type')
+                ->get()
+                ->keyBy('id');
+
+            foreach ($newItemRows as $row) {
+                $service = $catalog->get($row['service_id']);
+
+                if (! $service) {
+                    return back()->withErrors([
+                        'items' => 'One of the selected services no longer exists.',
+                    ]);
+                }
+
+                $quantity = max(1, (int) ($row['quantity'] ?? 1));
+                $unitPrice = strtolower($service->pricing_type ?? '') === 'variable'
+                    ? round((float) $row['unit_price'], 2)
+                    : round((float) $service->price, 2);
+
+                $inserts[] = [
+                    'bill_id' => $bill->id,
+                    'service_id' => $service->id,
+                    'description' => null,
+                    'quantity' => $quantity,
+                    'unit_price' => $unitPrice,
+                    'subtotal' => round($unitPrice * $quantity, 2),
+                    'teeth' => null,
+                    'is_added_service' => true,
+                ];
+
+                $addedServices[] = ($service->name ?: 'Service')
+                    ." ×{$quantity} ({$this->auditMoney($unitPrice * $quantity)})";
+            }
+        }
+
+        // A bill must keep at least one service line; deleting every line
+        // is a cancellation, which has its own flow.
+        if ($billItems->count() - count($deletes) + count($inserts) < 1) {
+            return back()->withErrors([
+                'items' => 'A bill must keep at least one service line. Cancel the appointment instead if the whole bill should be removed.',
+            ]);
+        }
+
+        DB::transaction(function () use ($bill, $updates, $inserts, $deletes) {
+            // Lock and re-read the bill so a payment settling it concurrently
+            // cannot be overwritten by this adjustment's recomputation.
+            $lockedBill = DB::table('bills')->where('id', $bill->id)->lockForUpdate()->first();
+
+            if ($lockedBill && strtolower($lockedBill->payment_status ?? '') === 'paid') {
+                throw ValidationException::withMessages([
+                    'message' => 'A paid bill cannot be adjusted. Paid bills are final; please contact an administrator if this payment needs correction.',
+                ]);
+            }
+
             foreach ($updates as $update) {
                 DB::table('bill_items')
                     ->where('id', $update['id'])
                     ->where('bill_id', $bill->id)
                     ->update([
                         'unit_price' => $update['unit_price'],
-                        'subtotal'   => $update['subtotal'],
+                        'subtotal' => $update['subtotal'],
                         'updated_at' => Carbon::now(),
                     ]);
+            }
+
+            foreach ($inserts as $insert) {
+                DB::table('bill_items')->insert($insert + [
+                    'created_at' => Carbon::now(),
+                    'updated_at' => Carbon::now(),
+                ]);
+            }
+
+            if ($deletes !== []) {
+                DB::table('bill_items')
+                    ->where('bill_id', $bill->id)
+                    ->whereIn('id', $deletes)
+                    ->delete();
             }
 
             $subtotal = (float) DB::table('bill_items')
                 ->where('bill_id', $bill->id)
                 ->sum('subtotal');
 
-            $discount = (float) $bill->discount;
+            $discount = (float) ($lockedBill->discount ?? $bill->discount);
             $total = max(0, $subtotal - $discount);
-            $paid = (float) $bill->amount_paid;
+            $paid = (float) ($lockedBill->amount_paid ?? $bill->amount_paid);
             $balance = max(0, $total - $paid);
 
             $status = 'unpaid';
@@ -447,11 +601,11 @@ class BillingController extends Controller
             }
 
             DB::table('bills')->where('id', $bill->id)->update([
-                'subtotal'       => $subtotal,
-                'total_amount'   => $total,
-                'balance'        => $balance,
+                'subtotal' => $subtotal,
+                'total_amount' => $total,
+                'balance' => $balance,
                 'payment_status' => $status,
-                'updated_at'     => Carbon::now(),
+                'updated_at' => Carbon::now(),
             ]);
         });
 
@@ -477,9 +631,15 @@ class BillingController extends Controller
             }
         }
 
-        if ($priceChanges !== []) {
-            $shownChanges = array_slice($priceChanges, 0, 5);
-            $extraChanges = count($priceChanges) - count($shownChanges);
+        $allChanges = array_merge(
+            $priceChanges,
+            array_map(fn (string $added) => "added {$added}", $addedServices),
+            array_map(fn (string $removed) => "removed {$removed}", $removedServices)
+        );
+
+        if ($allChanges !== []) {
+            $shownChanges = array_slice($allChanges, 0, 5);
+            $extraChanges = count($allChanges) - count($shownChanges);
 
             AuditLogger::record(
                 'adjusted',
