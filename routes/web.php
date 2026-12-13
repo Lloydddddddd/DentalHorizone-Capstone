@@ -1,20 +1,19 @@
 <?php
 
-use App\Http\Controllers\ProfileController;
-use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
+use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
-use App\Http\Controllers\PatientController;
-use App\Http\Controllers\ArchivedPatientController;
-use App\Http\Controllers\PatientVisitHistoryController;
-use App\Http\Controllers\AppointmentController;
-use App\Http\Controllers\ServiceController;
-use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\BillingController;
-use App\Http\Controllers\ReportController;
-use App\Models\Service;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DentistAvailabilityController;
+use App\Http\Controllers\PatientController;
+use App\Http\Controllers\PatientVisitHistoryController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ServiceController;
+use App\Models\Service;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 
 Route::get('/', function () {
     return Inertia::render('Landing', [
@@ -23,7 +22,9 @@ Route::get('/', function () {
 })->name('landing');
 
 // Public booking route (patients can book without login)
-Route::post('/appointments/public-store', [AppointmentController::class, 'publicStore'])->name('appointments.publicStore');
+Route::post('/appointments/public-store', [AppointmentController::class, 'publicStore'])
+    ->middleware('throttle:10,1')
+    ->name('appointments.publicStore');
 
 Route::get('/login', fn () => Inertia::render('Auth/Login'))->name('login');
 // Public availability check (used by Landing page)
@@ -41,7 +42,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    //Billing
+    // Billing
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
     Route::post('/billing/{bill}/pay', [BillingController::class, 'recordPayment'])->name('billing.pay');
     Route::put('/billing/{bill}/items', [BillingController::class, 'updateItems'])->name('billing.items');
@@ -59,19 +60,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Other Resources
     Route::resource('visit-histories', PatientVisitHistoryController::class);
-    
-    //JSON endpoint for services
+
+    // JSON endpoint for services
     Route::get('/services/list', [ServiceController::class, 'list'])->name('services.list');
     // ✅ Dental Services
     Route::resource('services', ServiceController::class);
-    
+
     // Page Routes
     Route::get('/patients', [PatientController::class, 'index'])->name('patients.index');
 
     // Appointments main table
     Route::resource('appointments', AppointmentController::class);
 
-    
     // Upcoming & Missed Appointments
     Route::get('/Appointments/Upcoming', [AppointmentController::class, 'upcoming'])->name('appointments.upcoming');
     Route::get('/Appointments/Missed', [AppointmentController::class, 'missed'])->name('appointments.missed');
