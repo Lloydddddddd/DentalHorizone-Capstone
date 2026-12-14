@@ -37,7 +37,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
     const [receiptPaymentId, setReceiptPaymentId] = useState(null);
     const [showReceiptModal, setShowReceiptModal] = useState(false);
     const [receiptPayload, setReceiptPayload] = useState(null);
-    const [receiptIsVoid, setReceiptIsVoid] = useState(false);
     const [receiptLoading, setReceiptLoading] = useState(false);
     const [receiptError, setReceiptError] = useState(null);
 
@@ -111,7 +110,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
         setReceiptLoading(true);
         setReceiptError(null);
         setReceiptPayload(null);
-        setReceiptIsVoid(false);
 
         try {
             const response = await fetch(
@@ -128,7 +126,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
 
             const data = await response.json();
             setReceiptPayload(data.payload);
-            setReceiptIsVoid(!!data.is_void);
         } catch {
             setReceiptError("Unable to load this receipt. Please try again.");
         } finally {
@@ -722,7 +719,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                             <p className="text-[15px] font-semibold text-clinic-ink">{bill.patient_name}</p>
                                             <p className="text-[13px] text-slate-500">{bill.service || "Consultation"}</p>
                                             {bill.is_cancelled && (
-                                                <span className="mt-1.5 inline-flex rounded-full bg-[#fbe5e5] px-2.5 py-0.5 text-[11px] font-semibold text-[#c14848]">
+                                                <span className="mt-1.5 inline-flex whitespace-nowrap rounded-full bg-[#fbe5e5] px-2 py-0.5 text-[11px] font-semibold leading-4 text-[#c14848]">
                                                     Cancelled appointment
                                                 </span>
                                             )}
@@ -829,7 +826,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
                             </div>
                             <div className="flex items-center gap-2">
                                 {selectedBill.is_cancelled && (
-                                    <span className="inline-flex rounded-full bg-[#fbe5e5] px-3 py-1 text-[12px] font-semibold text-[#c14848]">
+                                    <span className="inline-flex whitespace-nowrap rounded-full bg-[#fbe5e5] px-3 py-1 text-[12px] font-semibold text-[#c14848]">
                                         Cancelled appointment
                                     </span>
                                 )}
@@ -994,8 +991,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                 <div className="space-y-2">
                                     {selectedBill.payments.map((payment) => {
                                         const canPrintReceipt =
-                                            getBillStatus(selectedBill) === "paid" ||
-                                            selectedBill.is_cancelled;
+                                            getBillStatus(selectedBill) === "paid";
 
                                         return (
                                             <div
@@ -1029,12 +1025,13 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                         );
                                     })}
                                 </div>
-                                {getBillStatus(selectedBill) !== "paid" &&
-                                    !selectedBill.is_cancelled && (
-                                        <p className="mt-2 text-[12px] text-slate-400">
-                                            Receipts become available once this bill is fully paid.
-                                        </p>
-                                    )}
+                                {getBillStatus(selectedBill) !== "paid" && (
+                                    <p className="mt-2 text-[12px] text-slate-400">
+                                        {selectedBill.is_cancelled
+                                            ? "Receipts are not issued for a cancelled appointment."
+                                            : "Receipts become available once this bill is fully paid."}
+                                    </p>
+                                )}
                             </div>
                         )}
 
@@ -1075,14 +1072,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
 
                         {!receiptLoading && !receiptError && receiptPayload && (
                             <div id="receipt-print-sheet" className="relative overflow-hidden bg-white p-6 sm:p-8">
-                                {receiptIsVoid && (
-                                    <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                                        <span className="-rotate-12 text-[90px] font-extrabold tracking-[0.18em] text-red-600/10">
-                                            VOID
-                                        </span>
-                                    </div>
-                                )}
-
                                 <div className="relative">
                                     <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-clinic-navy pb-5">
                                         <div>
@@ -1097,11 +1086,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                             <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-clinic-ink">
                                                 Receipt
                                             </h2>
-                                            {receiptIsVoid && (
-                                                <span className="mt-2 inline-block rounded-full border border-red-300 bg-red-50 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-red-700">
-                                                    VOID
-                                                </span>
-                                            )}
                                         </div>
                                     </div>
 
@@ -1229,12 +1213,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                             <span className="text-clinic-ink">{receiptPayload.bill.status}</span>
                                         </div>
                                     </div>
-
-                                    {receiptIsVoid && (
-                                        <div className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center text-[13px] font-semibold text-red-800">
-                                            This receipt is marked VOID and is not a valid charge. Please contact the clinic with any questions.
-                                        </div>
-                                    )}
 
                                     <p className="mt-8 border-t border-clinic-line pt-4 text-[11.5px] text-slate-400">
                                         This receipt was system-generated by {receiptPayload.clinic.name} and captures the bill
