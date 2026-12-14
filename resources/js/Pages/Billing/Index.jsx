@@ -82,6 +82,22 @@ export default function BillingIndex({ bills = [], services = [] }) {
         return d.toLocaleDateString("en-US", { month: 'short', day: 'numeric', year: 'numeric' });
     };
 
+    // "Last Updated" needs the time too: an adjustment made the same day
+    // would otherwise look unchanged from the billing date.
+    const formatDateTime = (dateString) => {
+        if (!dateString) return "—";
+        const d = new Date(dateString);
+        if (Number.isNaN(d.getTime())) return "—";
+        return `${d.toLocaleDateString("en-US", {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+        })} · ${d.toLocaleTimeString("en-US", {
+            hour: 'numeric',
+            minute: '2-digit',
+        })}`;
+    };
+
     const formatPeso = (value) =>
         `₱${Number(value || 0).toLocaleString(undefined, {
             minimumFractionDigits: 2,
@@ -590,7 +606,13 @@ export default function BillingIndex({ bills = [], services = [] }) {
             },
             {
                 preserveScroll: true,
-                onSuccess: () => {
+                onSuccess: (page) => {
+                    // Refresh the selected bill so its "Last Updated" shows
+                    // this adjustment instead of the pre-save timestamp.
+                    const refreshed = (page?.props?.bills || []).find(
+                        (b) => b.id === selectedBill.id
+                    );
+                    if (refreshed) setSelectedBill(refreshed);
                     setShowAdjustModal(false);
                     setAdjustProcessing(false);
                 },
@@ -830,7 +852,9 @@ export default function BillingIndex({ bills = [], services = [] }) {
                             </div>
                             <div>
                                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Last Updated</p>
-                                <p className="text-[14px] font-semibold text-clinic-ink">{formatDate(selectedBill.billing_date)}</p>
+                                <p className="text-[14px] font-semibold text-clinic-ink">
+                                    {formatDateTime(selectedBill.updated_at || selectedBill.billing_date)}
+                                </p>
                             </div>
                         </div>
 

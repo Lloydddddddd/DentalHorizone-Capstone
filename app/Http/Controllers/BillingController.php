@@ -108,6 +108,7 @@ class BillingController extends Controller
                 'patient_phone' => $bill->patient_phone,
                 'service' => $mainService,
                 'billing_date' => $bill->billing_date,
+                'updated_at' => $bill->updated_at,
                 'subtotal' => (float) $bill->subtotal,
                 'discount' => (float) $bill->discount,
                 'total_amount' => (float) $bill->total_amount,
