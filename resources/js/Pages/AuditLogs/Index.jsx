@@ -279,7 +279,7 @@ export default function AuditLogsIndex({
                             className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-clinic-line bg-white px-5 text-[14px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
                         >
                             <Download className="h-4 w-4" />
-                            Export CSV
+                            Export Excel
                         </a>
                         <button
                             type="button"

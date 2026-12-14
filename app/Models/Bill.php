@@ -31,6 +31,11 @@ class Bill extends Model
     {
         return $this->hasMany(Payment::class);
     }
+
+    public function receipts()
+    {
+        return $this->hasMany(BillReceipt::class);
+    }
 }
 
 // The Item Model
@@ -65,5 +70,10 @@ class Payment extends Model
     public function bill()
     {
         return $this->belongsTo(Bill::class);
+    }
+
+    public function receipt()
+    {
+        return $this->hasOne(BillReceipt::class);
     }
 }

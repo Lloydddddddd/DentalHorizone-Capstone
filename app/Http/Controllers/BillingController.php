@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
+use App\Models\BillReceipt;
 use App\Services\AuditLogger;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -284,7 +286,7 @@ class BillingController extends Controller
             ]);
 
             if ($paymentAmount > 0) {
-                DB::table('payments')->insert([
+                $paymentId = DB::table('payments')->insertGetId([
                     'bill_id' => $bill->id,
                     'amount' => $paymentAmount,
                     'payment_method' => $validated['payment_method'],
@@ -292,6 +294,16 @@ class BillingController extends Controller
                     'created_at' => Carbon::now(),
                     'updated_at' => Carbon::now(),
                 ]);
+
+                // Freeze this payment's receipt atomically with the payment:
+                // if the snapshot cannot be created, the payment rolls back.
+                $this->freezeReceipt(
+                    (int) $bill->id,
+                    (int) $paymentId,
+                    $newAmountPaid,
+                    $newBalance,
+                    $this->paymentStatusLabel($status)
+                );
             }
         });
 
@@ -356,6 +368,209 @@ class BillingController extends Controller
         }
 
         return redirect()->back()->with('success', 'Payment recorded successfully.');
+    }
+
+    /**
+     * Print one payment's frozen receipt (staff only).
+     *
+     * Downloads unlock once the bill is fully paid, or when the bill was
+     * voided after payments were recorded (rendered VOID). Pre-feature
+     * payments freeze their snapshot on first download.
+     */
+    public function receipt(Request $request, $billId, $paymentId)
+    {
+        $bill = DB::table('bills')->where('id', $billId)->first();
+
+        if (! $bill) {
+            abort(404);
+        }
+
+        $payment = DB::table('payments')
+            ->where('id', $paymentId)
+            ->where('bill_id', $bill->id)
+            ->first();
+
+        if (! $payment) {
+            abort(404);
+        }
+
+        $appointmentStatus = strtolower((string) DB::table('appointments')
+            ->where('id', $bill->appointment_id)
+            ->value('visit_status'));
+
+        $isVoid = strtolower((string) $bill->payment_status) === 'cancelled'
+            || in_array($appointmentStatus, ['cancelled', 'canceled'], true);
+        $isPaid = strtolower((string) $bill->payment_status) === 'paid';
+
+        if (! $isPaid && ! $isVoid) {
+            abort(404);
+        }
+
+        $receipt = BillReceipt::where('payment_id', $payment->id)->first();
+
+        if (! $receipt) {
+            $receipt = $this->freezeLegacyReceipt($bill, $payment);
+        }
+
+        if ($request->query('format') === 'json') {
+            return response()->json([
+                'payload' => $receipt->payload,
+                'is_void' => $isVoid,
+                'receipt_number' => $receipt->receipt_number,
+            ]);
+        }
+
+        return response()
+            ->view('billing.receipt', [
+                'receipt' => $receipt,
+                'payload' => $receipt->payload,
+                'isVoid' => $isVoid,
+            ])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Freeze a snapshot for a payment recorded before receipts existed.
+     * Cumulative paid and balance-after are reconstructed from the bill's
+     * payment history in order; paid bills are immutable, so this is exact.
+     */
+    private function freezeLegacyReceipt($bill, $payment): BillReceipt
+    {
+        $cumulativePaid = round((float) DB::table('payments')
+            ->where('bill_id', $bill->id)
+            ->where('id', '<=', $payment->id)
+            ->sum('amount'), 2);
+
+        $total = (float) $bill->total_amount;
+        $balanceAfter = max(0, round($total - $cumulativePaid, 2));
+        $statusLabel = $cumulativePaid > 0 && $cumulativePaid >= $total
+            ? 'Paid'
+            : ($cumulativePaid > 0 ? 'Partial' : 'Unpaid');
+
+        $payload = $this->buildReceiptPayload(
+            (int) $bill->id,
+            (int) $payment->id,
+            $cumulativePaid,
+            $balanceAfter,
+            $statusLabel
+        );
+
+        try {
+            return BillReceipt::create([
+                'bill_id' => $bill->id,
+                'payment_id' => $payment->id,
+                'receipt_number' => $payload['receipt_number'],
+                'payload' => $payload,
+                'issued_at' => now(),
+            ]);
+        } catch (QueryException) {
+            // A concurrent first print won the race; serve that snapshot.
+            return BillReceipt::where('payment_id', $payment->id)->firstOrFail();
+        }
+    }
+
+    /**
+     * Create the immutable snapshot row for one payment. Called inside the
+     * payment transaction, so a failure rolls the payment back.
+     */
+    private function freezeReceipt(int $billId, int $paymentId, float $cumulativePaid, float $balanceAfter, string $statusLabel): void
+    {
+        $payload = $this->buildReceiptPayload($billId, $paymentId, $cumulativePaid, $balanceAfter, $statusLabel);
+
+        BillReceipt::create([
+            'bill_id' => $billId,
+            'payment_id' => $paymentId,
+            'receipt_number' => $payload['receipt_number'],
+            'payload' => $payload,
+            'issued_at' => now(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildReceiptPayload(int $billId, int $paymentId, float $cumulativePaid, float $balanceAfter, string $statusLabel): array
+    {
+        $bill = DB::table('bills')->where('id', $billId)->first();
+        $payment = DB::table('payments')->where('id', $paymentId)->first();
+        $patient = DB::table('patients')->where('id', $bill->patient_id)->first();
+
+        $items = DB::table('bill_items')
+            ->join('services', 'bill_items.service_id', '=', 'services.id')
+            ->where('bill_items.bill_id', $billId)
+            ->orderBy('bill_items.id')
+            ->select(
+                'services.name',
+                'bill_items.description',
+                'bill_items.quantity',
+                'bill_items.unit_price',
+                'bill_items.subtotal',
+                'bill_items.teeth'
+            )
+            ->get()
+            ->map(function ($item) {
+                $teeth = $item->teeth ? (json_decode($item->teeth, true) ?: []) : [];
+
+                return [
+                    'name' => $item->name,
+                    'description' => $item->description,
+                    'quantity' => (int) $item->quantity,
+                    'unit_price' => round((float) $item->unit_price, 2),
+                    'subtotal' => round((float) $item->subtotal, 2),
+                    'teeth' => array_values(array_map('intval', $teeth)),
+                ];
+            })
+            ->values()
+            ->all();
+
+        $billingDate = $bill->billing_date ? Carbon::parse($bill->billing_date) : now();
+        $sequence = DB::table('payments')
+            ->where('bill_id', $billId)
+            ->where('id', '<=', $paymentId)
+            ->count();
+
+        return [
+            'title' => 'Receipt',
+            'receipt_number' => 'DH-'.$billingDate->year.'-'.str_pad((string) $billId, 6, '0', STR_PAD_LEFT).'-P'.$sequence,
+            'clinic' => [
+                'name' => config('clinic.name', 'Dental Horizone'),
+                'address' => config('clinic.address'),
+                'phone' => config('clinic.phone'),
+                'email' => config('clinic.email'),
+            ],
+            'patient' => [
+                'name' => $patient->patient_name ?? null,
+                'phone' => $patient->telephone ?? null,
+            ],
+            'bill' => [
+                'id' => $bill->id,
+                'number' => str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT),
+                'billing_date' => Carbon::parse($bill->billing_date)->timezone('Asia/Manila')->format('M j, Y'),
+                'subtotal' => round((float) $bill->subtotal, 2),
+                'discount' => round((float) $bill->discount, 2),
+                'total' => round((float) $bill->total_amount, 2),
+                'amount_paid' => round($cumulativePaid, 2),
+                'balance' => round($balanceAfter, 2),
+                'status' => $statusLabel,
+            ],
+            'items' => $items,
+            'payment' => [
+                'id' => (int) $payment->id,
+                'date' => Carbon::parse($payment->payment_date)->timezone('Asia/Manila')->format('M j, Y g:i A'),
+                'method' => $payment->payment_method,
+                'amount' => round((float) $payment->amount, 2),
+            ],
+            'issued_at' => now()->toIso8601String(),
+        ];
+    }
+
+    private function paymentStatusLabel(string $status): string
+    {
+        return match (strtolower($status)) {
+            'paid' => 'Paid',
+            'partial' => 'Partial',
+            default => 'Unpaid',
+        };
     }
 
     /**
