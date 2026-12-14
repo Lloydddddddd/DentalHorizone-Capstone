@@ -23,7 +23,7 @@ For every successful payment, the clinic creates a **Receipt**: a frozen, printa
 6. As clinic staff, I want to print a receipt from inside View Bill's payments section, so that reprints and lost-copy requests are handled where the payment history already lives.
 7. As clinic staff, I want to reprint the identical receipt many times, so that a lost patient copy can be replaced without creating a new document.
 8. As clinic staff, I want each receipt to carry a deterministic, unique number derived from the bill and the payment sequence, so that I can quote it over the phone or in the audit trail.
-9. As clinic staff, I want a receipt whose bill was later voided by a cancellation to still be printable with a VOID watermark, so that the paper trail survives for refund and audit questions but cannot be mistaken for a valid charge.
+9. As clinic staff, I want a receipt frozen at payment time to keep its audit value after the bill is voided by a cancellation, while never being printable or downloadable once the bill is void, so that a cancelled appointment cannot produce a document that looks like a valid charge.
 10. As a patient, I want my receipt to show the clinic's name and contact details, so that I know who received my payment and how to reach them.
 11. As a patient, I want my receipt to show my name and phone number, so that the document is clearly mine.
 12. As a patient, I want my receipt to itemize every service charged, including additional charges added during the visit, so that I can verify each amount.
@@ -45,7 +45,7 @@ For every successful payment, the clinic creates a **Receipt**: a frozen, printa
 - One **Receipt** exists per recorded **Payment** (a bill with three payments has three receipts). The receipt is created in the same transaction as its payment: if snapshot creation fails, the payment rolls back (atomic).
 - Each receipt is an **immutable snapshot** captured at payment time: clinic identity, patient name and phone, bill number and billing date, every bill line item with name, description (extra charges), quantity, unit price, subtotal, and tooth numbers where recorded, bill subtotal, discount, and total, the receipted payment's date, method, and amount, cumulative amount paid, and balance immediately after that payment.
 - Snapshots are not regenerated or versioned. Reprints serve the identical snapshot indefinitely, for staff only, with no reprint limit.
-- Receipts for a bill become downloadable **only once the bill is fully paid**. While a bill is unpaid or partial, its payments have snapshots but no download is offered. A voided bill whose payments were recorded before voiding remains downloadable (see void rule below).
+- Receipts for a bill become downloadable **only once the bill is fully paid**. While a bill is unpaid or partial, its payments have snapshots but no download is offered. A voided bill keeps its snapshots for audit but none of them are downloadable (see void rule below).
 - Bills already fully paid before this feature have no snapshots; the first staff download freezes one per payment on demand (accurate because paid bills can no longer be adjusted). New payments always freeze at payment time.
 - No cashier/receiving-staff field is captured on payments or receipts.
 
@@ -56,7 +56,7 @@ For every successful payment, the clinic creates a **Receipt**: a frozen, printa
 
 ### Void bills
 
-- A **Void Bill** (appointment cancelled) renders its receipts with a prominent VOID watermark and a note that the document is not a valid charge. Snapshot content is unchanged; only the void marking applies at render time.
+- A **Void Bill** (appointment cancelled) keeps its frozen receipts for audit, but they are neither printable nor downloadable: View Bill offers no receipt action and the receipt endpoint returns not found for every payment on the bill. No VOID watermark is needed because no document is issued.
 - Voiding does not delete or alter snapshots. Refunds/credits for payments on voided bills remain out of scope (patients are told to contact the clinic).
 
 ### Presentation and access
@@ -90,7 +90,7 @@ For every successful payment, the clinic creates a **Receipt**: a frozen, printa
   - Per-payment numbering is deterministic (`DH-{year}-{bill padded}-P{sequence}`) and unique across payments of the same bill.
   - Reprinting serves the identical snapshot even after the live bill's patient details or service catalog change.
   - A pre-existing fully paid bill freezes its per-payment snapshots on first download.
-  - A voided bill's receipts render with VOID marking and unchanged amounts; a bill voided with no payments has nothing to download.
+  - A voided bill's frozen receipts are retained in storage but its receipt URLs return not found (HTML and JSON); a bill voided with no payments has nothing to download.
   - Receipts require staff authentication; a payment from another bill returns not found.
   - Paid-bill immutability still holds end-to-end: no adjustment or further payment can alter a receipted bill.
 
@@ -108,7 +108,7 @@ For every successful payment, the clinic creates a **Receipt**: a frozen, printa
 
 ## Further Notes
 
-- Design decisions confirmed during grilling: one frozen receipt per payment; staff-only access (patients get printed copies); print-optimized HTML instead of a PDF library; downloads gated until the bill is fully paid; deterministic internal numbering; clinic identity from dedicated config; VOID watermark for cancelled bills; print triggers only inside View Bill's payments section; patient name + phone on the document; full line detail including quantity and teeth; this-payment highlighting with cumulative totals; no cashier field; on-demand freeze for pre-feature paid bills; atomic snapshot with payment; unlimited staff reprints.
+- Design decisions confirmed during grilling: one frozen receipt per payment; staff-only access (patients get printed copies); print-optimized HTML instead of a PDF library; downloads gated until the bill is fully paid; deterministic internal numbering; clinic identity from dedicated config; frozen snapshots kept but not printable or downloadable once a bill is voided by a cancellation; print triggers only inside View Bill's payments section; patient name + phone on the document; full line detail including quantity and teeth; this-payment highlighting with cumulative totals; no cashier field; on-demand freeze for pre-feature paid bills; atomic snapshot with payment; unlimited staff reprints.
 - An ADR may be warranted for the frozen-per-payment snapshot gated until full payment (hard to reverse once paper copies circulate, and surprising without context) — worth writing when implementing.
 - Glossary terms **Receipt**, **Bill**, and **Void Bill** are recorded in the root `GLOSSARY.md`.
 - No issue tracker is configured in this repository; following the project's local convention, this spec is published as a markdown file with `Status: ready-for-agent`.

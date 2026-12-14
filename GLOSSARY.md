@@ -13,5 +13,5 @@ The charges for one appointment visit: line items, discount, total, amount paid,
 _Avoid_: Invoice, charge
 
 **Void Bill**:
-A **Bill** whose appointment was cancelled; it stays on record for history but contributes nothing to balances or totals paid, and any **Receipt** issued for it is marked VOID.
+A **Bill** whose appointment was cancelled; it stays on record for history but contributes nothing to balances or totals paid, and any **Receipt** frozen for it is kept for audit but is never printable or downloadable.
 _Avoid_: Cancelled bill (use Void Bill), deleted bill

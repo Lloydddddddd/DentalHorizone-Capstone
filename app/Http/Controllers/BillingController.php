@@ -374,9 +374,10 @@ class BillingController extends Controller
     /**
      * Print one payment's frozen receipt (staff only).
      *
-     * Downloads unlock once the bill is fully paid, or when the bill was
-     * voided after payments were recorded (rendered VOID). Pre-feature
-     * payments freeze their snapshot on first download.
+     * Only fully paid bills offer a receipt. A cancelled appointment voids
+     * its bill, so its payments are not printable: the frozen snapshots stay
+     * on record for audit, but staff cannot download them. Pre-feature paid
+     * bills freeze their snapshot on first download.
      */
     public function receipt(Request $request, $billId, $paymentId)
     {
@@ -395,15 +396,7 @@ class BillingController extends Controller
             abort(404);
         }
 
-        $appointmentStatus = strtolower((string) DB::table('appointments')
-            ->where('id', $bill->appointment_id)
-            ->value('visit_status'));
-
-        $isVoid = strtolower((string) $bill->payment_status) === 'cancelled'
-            || in_array($appointmentStatus, ['cancelled', 'canceled'], true);
-        $isPaid = strtolower((string) $bill->payment_status) === 'paid';
-
-        if (! $isPaid && ! $isVoid) {
+        if (strtolower((string) $bill->payment_status) !== 'paid') {
             abort(404);
         }
 
@@ -416,7 +409,6 @@ class BillingController extends Controller
         if ($request->query('format') === 'json') {
             return response()->json([
                 'payload' => $receipt->payload,
-                'is_void' => $isVoid,
                 'receipt_number' => $receipt->receipt_number,
             ]);
         }
@@ -425,7 +417,6 @@ class BillingController extends Controller
             ->view('billing.receipt', [
                 'receipt' => $receipt,
                 'payload' => $receipt->payload,
-                'isVoid' => $isVoid,
             ])
             ->header('Cache-Control', 'no-store, private');
     }

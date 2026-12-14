@@ -1,6 +1,6 @@
 # 04: Void Bill receipts
 
-**What to build:** When a bill with recorded payments is voided by an appointment cancellation, its receipts remain printable from View Bill with a VOID watermark and unchanged snapshot amounts, so the paper trail survives for refund/audit questions without looking like a valid charge.
+**What to build:** When a bill with recorded payments is voided by an appointment cancellation, keep its already-frozen receipt snapshots for audit but stop offering them anywhere: View Bill shows no Print receipt action for the cancelled bill, and the receipt endpoint returns not found for every payment on it.
 
 **Spec:** `.scratch/billing-receipts/spec.md`
 
@@ -8,6 +8,7 @@
 
 **Status:** ready-for-agent
 
-- [x] Receipts of a voided bill render with a VOID watermark and a not-a-valid-charge note; snapshot content (amounts, status at issue) is unchanged
-- [x] A voided bill with recorded payments unlocks its receipts even though it is no longer “paid”
+- [x] View Bill renders no Print receipt action for a cancelled bill and explains that receipts are not issued for a cancelled appointment
+- [x] The receipt endpoint returns not found (HTML and JSON) for any payment on a voided bill, even when a frozen snapshot exists
+- [x] Frozen snapshots are retained unchanged in storage for audit
 - [x] A voided bill with no payments has nothing to print

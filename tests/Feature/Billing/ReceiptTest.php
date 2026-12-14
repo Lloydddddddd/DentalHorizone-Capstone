@@ -215,12 +215,14 @@ class ReceiptTest extends TestCase
         $this->assertSame($payload, $receipt->fresh()->payload);
     }
 
-    public function test_a_voided_bills_receipt_renders_void_with_unchanged_snapshot(): void
+    public function test_a_cancelled_bills_receipt_is_not_printable_but_its_snapshot_is_kept(): void
     {
         [$bill, , $appointment] = $this->billWithCleaningItem();
 
         $this->pay($bill, 1000)->assertRedirect();
         $paymentId = $this->paymentIdFor($bill);
+
+        $this->assertDatabaseCount('bill_receipts', 1);
 
         // Mirror the cancelled-appointment voiding of the bill.
         DB::table('appointments')->where('id', $appointment->id)->update(['visit_status' => 'cancelled']);
@@ -231,10 +233,14 @@ class ReceiptTest extends TestCase
 
         $this->actingAs($this->staff())
             ->get($this->receiptUrl($bill, $paymentId))
-            ->assertOk()
-            ->assertSee('VOID')
-            ->assertSee('not a valid charge');
+            ->assertNotFound();
 
+        $this->actingAs($this->staff())
+            ->getJson($this->receiptUrl($bill, $paymentId).'?format=json')
+            ->assertNotFound();
+
+        // The frozen snapshot survives for audit, it is simply not downloadable.
+        $this->assertDatabaseCount('bill_receipts', 1);
         $receipt = BillReceipt::where('payment_id', $paymentId)->firstOrFail();
         $this->assertSame('Paid', $receipt->payload['bill']['status']);
         $this->assertEquals(1000, $receipt->payload['bill']['total']);
@@ -248,7 +254,6 @@ class ReceiptTest extends TestCase
         $this->actingAs($this->staff())
             ->getJson($this->receiptUrl($bill, $this->paymentIdFor($bill)).'?format=json')
             ->assertOk()
-            ->assertJsonPath('is_void', false)
             ->assertJsonPath('payload.title', 'Receipt')
             ->assertJsonPath('payload.patient.name', 'Libertine Valduhueza')
             ->assertJsonPath('payload.payment.amount', 1000);
