@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\DentistAvailability;
 use App\Services\AuditLogger;
-use Illuminate\Http\Request;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 
 class DentistAvailabilityController extends Controller
@@ -19,9 +19,9 @@ class DentistAvailabilityController extends Controller
 
         // Optional: filter by month
         if ($request->filled('month')) {
-            $month = Carbon::parse($request->month . '-01');
+            $month = Carbon::parse($request->month.'-01');
             $query->whereMonth('available_date', $month->month)
-                  ->whereYear('available_date', $month->year);
+                ->whereYear('available_date', $month->year);
         }
 
         $records = $query->get();
@@ -35,10 +35,10 @@ class DentistAvailabilityController extends Controller
             );
 
         $slots = $records->map(function (DentistAvailability $slot) use ($intervalsByDate) {
-            $dateKey   = $slot->available_date->format('Y-m-d');
-            $date      = $slot->availableDate();
+            $dateKey = $slot->available_date->format('Y-m-d');
+            $date = $slot->availableDate();
             $intervals = $intervalsByDate[$dateKey] ?? [];
-            $booked    = count($intervals);
+            $booked = count($intervals);
             $remaining = $slot->remainingBookableSlots($intervals, null, $date);
 
             // One canonical status per slot. The page renders its pills and its
@@ -57,23 +57,31 @@ class DentistAvailabilityController extends Controller
             }
 
             return [
-                'id'              => $slot->id,
-                'available_date'  => $dateKey,
-                'max_slots'       => $slot->max_slots,
-                'capacity'        => $slot->capacity(),
-                'slot_count'      => count($slot->timeSlotKeys()),
-                'booked'          => $booked,
-                'remaining'       => $remaining,
-                'start_time'      => $slot->start_time,
-                'end_time'        => $slot->end_time,
-                'is_closed'       => $slot->is_closed,
-                'notes'           => $slot->notes,
-                'status'          => $status,
+                'id' => $slot->id,
+                'available_date' => $dateKey,
+                'max_slots' => $slot->max_slots,
+                'capacity' => $slot->capacity(),
+                'slot_count' => count($slot->timeSlotKeys()),
+                'booked' => $booked,
+                'taken_slots' => collect($intervals)
+                    ->map(fn ($interval) => sprintf(
+                        '%02d:%02d',
+                        intdiv($interval['start'], 60),
+                        $interval['start'] % 60
+                    ))
+                    ->values()
+                    ->all(),
+                'remaining' => $remaining,
+                'start_time' => $slot->start_time,
+                'end_time' => $slot->end_time,
+                'is_closed' => $slot->is_closed,
+                'notes' => $slot->notes,
+                'status' => $status,
             ];
         });
 
         return Inertia::render('Slots/Index', [
-            'slots'   => $slots,
+            'slots' => $slots,
             'filters' => $request->only(['month']),
         ]);
     }
@@ -85,10 +93,10 @@ class DentistAvailabilityController extends Controller
     {
         $validated = $request->validate([
             'available_date' => 'required|date|after_or_equal:today|unique:dentist_availability,available_date',
-            'max_slots'      => 'required|integer|min:1|max:100',
-            'start_time'     => 'nullable|date_format:H:i',
-            'end_time'       => 'nullable|date_format:H:i|after:start_time',
-            'notes'          => 'nullable|string|max:255',
+            'max_slots' => 'required|integer|min:1|max:100',
+            'start_time' => 'nullable|date_format:H:i',
+            'end_time' => 'nullable|date_format:H:i|after:start_time',
+            'notes' => 'nullable|string|max:255',
         ]);
 
         [$start, $end, $slotCount] = $this->resolveSchedule($validated);
@@ -107,7 +115,7 @@ class DentistAvailabilityController extends Controller
 
         // Persist the effective hours even when the form left them blank.
         $validated['start_time'] = $start;
-        $validated['end_time']   = $end;
+        $validated['end_time'] = $end;
 
         // Creating a day means opening it. Closing is only done later from the
         // edit screen, where existing bookings must be preserved.
@@ -132,18 +140,18 @@ class DentistAvailabilityController extends Controller
     public function update(Request $request, DentistAvailability $slot)
     {
         $validated = $request->validate([
-            'max_slots'  => 'required|integer|min:1|max:100',
+            'max_slots' => 'required|integer|min:1|max:100',
             'start_time' => 'nullable|date_format:H:i',
-            'end_time'   => 'nullable|date_format:H:i|after:start_time',
-            'is_closed'  => 'boolean',
-            'notes'      => 'nullable|string|max:255',
+            'end_time' => 'nullable|date_format:H:i|after:start_time',
+            'is_closed' => 'boolean',
+            'notes' => 'nullable|string|max:255',
         ]);
 
         // Fall back to the slot's current hours when the form omits them, so we
         // never validate against the wrong schedule.
         [$start, $end, $slotCount] = $this->resolveSchedule([
             'start_time' => $validated['start_time'] ?? $slot->startTime(),
-            'end_time'   => $validated['end_time'] ?? $slot->endTime(),
+            'end_time' => $validated['end_time'] ?? $slot->endTime(),
         ]);
 
         if ($end <= $start || $slotCount < 1) {
@@ -168,11 +176,11 @@ class DentistAvailabilityController extends Controller
 
         // Do not move the goalposts under existing bookings: every booked block
         // must still fit completely inside the new hours.
-        $intervals    = DentistAvailability::occupiedIntervalsForDate($slot->availableDate());
-        $newStart     = Carbon::parse($start);
-        $newEnd       = Carbon::parse($end);
+        $intervals = DentistAvailability::occupiedIntervalsForDate($slot->availableDate());
+        $newStart = Carbon::parse($start);
+        $newEnd = Carbon::parse($end);
         $startMinutes = ($newStart->hour * 60) + $newStart->minute;
-        $endMinutes   = ($newEnd->hour * 60) + $newEnd->minute;
+        $endMinutes = ($newEnd->hour * 60) + $newEnd->minute;
         $outsideHours = [];
 
         foreach ($intervals as $interval) {
@@ -188,12 +196,12 @@ class DentistAvailabilityController extends Controller
         if (! empty($outsideHours)) {
             return redirect()->back()->withErrors([
                 'start_time' => 'Cannot change the hours: existing booking(s) at '
-                    . implode(', ', array_unique($outsideHours)) . ' no longer fit inside the new range.',
+                    .implode(', ', array_unique($outsideHours)).' no longer fit inside the new range.',
             ])->withInput();
         }
 
         $validated['start_time'] = $start;
-        $validated['end_time']   = $end;
+        $validated['end_time'] = $end;
 
         $before = [
             'max_slots' => (int) $slot->max_slots,
@@ -237,8 +245,10 @@ class DentistAvailabilityController extends Controller
      */
     public function destroy(DentistAvailability $slot)
     {
-        // Optional: prevent deleting if there are already bookings
-        if ($slot->bookedCount() > 0) {
+        // Prevent deleting a day that still has future bookings. Ended days
+        // may be cleaned up even though they have historical appointments:
+        // deleting the day's configuration never deletes appointment history.
+        if ($slot->bookedCount() > 0 && $slot->hasFutureStartTime($slot->availableDate())) {
             return redirect()->back()->withErrors([
                 'delete' => 'Cannot delete this day because there are existing appointments.',
             ]);
@@ -269,13 +279,13 @@ class DentistAvailabilityController extends Controller
     public function monthAvailability(Request $request)
     {
         $validated = $request->validate([
-            'month'    => 'required|date_format:Y-m',
+            'month' => 'required|date_format:Y-m',
             'duration' => 'nullable|integer|min:5|max:480',
         ]);
 
         $requiredDuration = $this->resolveDuration($validated['duration'] ?? null);
         $start = Carbon::createFromFormat('Y-m', $validated['month'])->startOfMonth();
-        $end   = $start->copy()->endOfMonth();
+        $end = $start->copy()->endOfMonth();
         $today = Carbon::today();
 
         $slots = DentistAvailability::query()
@@ -285,8 +295,8 @@ class DentistAvailabilityController extends Controller
         $intervalsByDate = DentistAvailability::occupiedIntervalsBetween($start, $end);
 
         $days = $slots->map(function (DentistAvailability $slot) use ($intervalsByDate, $today, $requiredDuration) {
-            $dateKey   = $slot->available_date->format('Y-m-d');
-            $date      = $slot->availableDate();
+            $dateKey = $slot->available_date->format('Y-m-d');
+            $date = $slot->availableDate();
             $intervals = $intervalsByDate[$dateKey] ?? [];
             $remaining = $slot->remainingBookableSlots($intervals, $requiredDuration, $date);
 
@@ -303,24 +313,24 @@ class DentistAvailabilityController extends Controller
             }
 
             return [
-                'date'              => $dateKey,
-                'status'            => $status,
-                'remaining'         => $remaining,
-                'max_slots'         => (int) $slot->max_slots,
-                'capacity'          => $slot->capacity(),
-                'slot_count'        => count($slot->timeSlotKeys()),
+                'date' => $dateKey,
+                'status' => $status,
+                'remaining' => $remaining,
+                'max_slots' => (int) $slot->max_slots,
+                'capacity' => $slot->capacity(),
+                'slot_count' => count($slot->timeSlotKeys()),
                 'required_duration' => $requiredDuration,
-                'start_time'        => $slot->startTime(),
-                'end_time'          => $slot->endTime(),
-                'is_closed'         => (bool) $slot->is_closed,
+                'start_time' => $slot->startTime(),
+                'end_time' => $slot->endTime(),
+                'is_closed' => (bool) $slot->is_closed,
             ];
         })->values();
 
         return response()->json([
-            'month'             => $start->format('Y-m'),
-            'today'             => $today->toDateString(),
+            'month' => $start->format('Y-m'),
+            'today' => $today->toDateString(),
             'required_duration' => $requiredDuration,
-            'days'              => $days,
+            'days' => $days,
         ]);
     }
 
@@ -333,7 +343,7 @@ class DentistAvailabilityController extends Controller
     public function timeSlots(Request $request)
     {
         $validated = $request->validate([
-            'date'     => 'required|date_format:Y-m-d',
+            'date' => 'required|date_format:Y-m-d',
             'duration' => 'nullable|integer|min:5|max:480',
         ]);
 
@@ -343,17 +353,17 @@ class DentistAvailabilityController extends Controller
 
         if (! $slot) {
             return response()->json([
-                'exists'            => false,
-                'date'              => $date->toDateString(),
-                'is_closed'         => true,
-                'remaining'         => 0,
-                'max_slots'         => 0,
-                'capacity'          => 0,
-                'slot_count'        => 0,
+                'exists' => false,
+                'date' => $date->toDateString(),
+                'is_closed' => true,
+                'remaining' => 0,
+                'max_slots' => 0,
+                'capacity' => 0,
+                'slot_count' => 0,
                 'required_duration' => $requiredDuration,
-                'start_time'        => null,
-                'end_time'          => null,
-                'slots'             => [],
+                'start_time' => null,
+                'end_time' => null,
+                'slots' => [],
             ]);
         }
 
@@ -361,17 +371,17 @@ class DentistAvailabilityController extends Controller
         $remaining = $slot->remainingBookableSlots($intervals, $requiredDuration, $date);
 
         return response()->json([
-            'exists'            => true,
-            'date'              => $date->toDateString(),
-            'is_closed'         => (bool) $slot->is_closed,
-            'remaining'         => $remaining,
-            'max_slots'         => (int) $slot->max_slots,
-            'capacity'          => $slot->capacity(),
-            'slot_count'        => count($slot->timeSlotKeys()),
+            'exists' => true,
+            'date' => $date->toDateString(),
+            'is_closed' => (bool) $slot->is_closed,
+            'remaining' => $remaining,
+            'max_slots' => (int) $slot->max_slots,
+            'capacity' => $slot->capacity(),
+            'slot_count' => count($slot->timeSlotKeys()),
             'required_duration' => $requiredDuration,
-            'start_time'        => $slot->startTime(),
-            'end_time'          => $slot->endTime(),
-            'slots'             => $slot->slotStates($intervals, $requiredDuration),
+            'start_time' => $slot->startTime(),
+            'end_time' => $slot->endTime(),
+            'slots' => $slot->slotStates($intervals, $requiredDuration),
         ]);
     }
 
@@ -384,7 +394,7 @@ class DentistAvailabilityController extends Controller
     protected function resolveSchedule(array $validated): array
     {
         $start = $validated['start_time'] ?? DentistAvailability::DEFAULT_START_TIME;
-        $end   = $validated['end_time'] ?? DentistAvailability::DEFAULT_END_TIME;
+        $end = $validated['end_time'] ?? DentistAvailability::DEFAULT_END_TIME;
 
         return [$start, $end, DentistAvailability::countSlotsBetween($start, $end)];
     }
@@ -406,7 +416,7 @@ class DentistAvailabilityController extends Controller
     public function checkAvailability(Request $request)
     {
         $validated = $request->validate([
-            'date'     => 'required|date_format:Y-m-d',
+            'date' => 'required|date_format:Y-m-d',
             'duration' => 'nullable|integer|min:5|max:480',
         ]);
 
@@ -415,30 +425,30 @@ class DentistAvailabilityController extends Controller
 
         $slot = DentistAvailability::whereDate('available_date', $date->toDateString())->first();
 
-        if (!$slot) {
+        if (! $slot) {
             return response()->json([
-                'exists'            => false,
-                'message'           => 'No schedule set for this day.',
-                'remaining'         => 0,
-                'max_slots'         => 0,
+                'exists' => false,
+                'message' => 'No schedule set for this day.',
+                'remaining' => 0,
+                'max_slots' => 0,
                 'required_duration' => $requiredDuration,
-                'is_closed'         => true,
+                'is_closed' => true,
             ]);
         }
 
         $intervals = DentistAvailability::occupiedIntervalsForDate($date);
 
         return response()->json([
-            'exists'            => true,
-            'remaining'         => $slot->remainingBookableSlots($intervals, $requiredDuration, $date),
-            'max_slots'         => $slot->max_slots,
-            'booked'            => count($intervals),
+            'exists' => true,
+            'remaining' => $slot->remainingBookableSlots($intervals, $requiredDuration, $date),
+            'max_slots' => $slot->max_slots,
+            'booked' => count($intervals),
             'required_duration' => $requiredDuration,
-            'has_open_slot'     => $slot->hasAvailableSlot($intervals, $requiredDuration),
-            'is_closed'         => $slot->is_closed,
-            'start_time'        => $slot->start_time,
-            'end_time'          => $slot->end_time,
-            'notes'             => $slot->notes,
+            'has_open_slot' => $slot->hasAvailableSlot($intervals, $requiredDuration),
+            'is_closed' => $slot->is_closed,
+            'start_time' => $slot->start_time,
+            'end_time' => $slot->end_time,
+            'notes' => $slot->notes,
         ]);
     }
 

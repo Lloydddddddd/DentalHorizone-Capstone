@@ -34,6 +34,11 @@ export default function Index({ slots = [], filters = {} }) {
 
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [deletingSlot, setDeletingSlot] = useState(null);
+    const [deleteProcessing, setDeleteProcessing] = useState(false);
+    const [showBookedModal, setShowBookedModal] = useState(false);
+    const [bookedSlot, setBookedSlot] = useState(null);
     const [editingSlot, setEditingSlot] = useState(null);
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
@@ -86,9 +91,39 @@ export default function Index({ slots = [], filters = {} }) {
         });
     };
 
+    const openBookedSlots = (slot) => {
+        setBookedSlot(slot);
+        setShowBookedModal(true);
+    };
+
+    const closeBookedSlots = () => {
+        setShowBookedModal(false);
+        setBookedSlot(null);
+    };
+
     const deleteSlot = (slot) => {
-        if (!confirm(`Delete slot for ${slot.available_date}?`)) return;
-        router.delete(route("slots.destroy", slot.id));
+        setDeletingSlot(slot);
+        setShowDeleteModal(true);
+    };
+
+    const closeDeleteModal = () => {
+        if (deleteProcessing) return;
+        setShowDeleteModal(false);
+        setDeletingSlot(null);
+    };
+
+    const confirmDeleteSlot = () => {
+        if (!deletingSlot) return;
+
+        router.delete(route("slots.destroy", deletingSlot.id), {
+            preserveScroll: true,
+            onStart: () => setDeleteProcessing(true),
+            onFinish: () => {
+                setDeleteProcessing(false);
+                setShowDeleteModal(false);
+                setDeletingSlot(null);
+            },
+        });
     };
 
     const formatDate = (dateStr) => {
@@ -100,6 +135,21 @@ export default function Index({ slots = [], filters = {} }) {
             year: "numeric",
         });
     };
+
+    // Taken-slot times arrive as 24-hour "HH:MM"; display in 12-hour format.
+    const formatTime12h = (time) => {
+        const [hours, minutes] = String(time || "").split(":").map(Number);
+
+        if (Number.isNaN(hours) || Number.isNaN(minutes)) return time;
+
+        const suffix = hours >= 12 ? "PM" : "AM";
+        const hour12 = hours % 12 || 12;
+
+        return `${hour12}:${String(minutes).padStart(2, "0")} ${suffix}`;
+    };
+
+    const formatTakenSlots = (times) =>
+        (times || []).map(formatTime12h).join(", ");
 
     // Mirrors DentistAvailability::SLOT_INTERVAL_MINUTES (30) so the hint
     // matches what the server will actually generate.
@@ -130,6 +180,24 @@ export default function Index({ slots = [], filters = {} }) {
         const matchesSearch = haystack.includes(search.toLowerCase());
         return matchesTab && matchesSearch;
     });
+
+    // Live ended check (not just the server status snapshot from page load):
+    // a day has ended once its last start time has passed.
+    const isSlotEnded = (slot) => {
+        if (!slot) return false;
+        if (slotStatus(slot) === "ended") return true;
+
+        const endTime = (slot.end_time || "17:00").slice(0, 5);
+        const end = new Date(`${slot.available_date}T${endTime}:00`);
+
+        if (Number.isNaN(end.getTime())) return false;
+
+        return new Date() > new Date(end.getTime() - SLOT_INTERVAL_MINUTES * 60000);
+    };
+
+    const deletingIsEnded = isSlotEnded(deletingSlot);
+    const canDeleteSlot =
+        !deletingSlot || deletingSlot.booked === 0 || deletingIsEnded;
 
     // Shared status pill (matches Billing's getStatusPill)
     const getStatusPill = (slot) => {
@@ -271,7 +339,24 @@ export default function Index({ slots = [], filters = {} }) {
                                             )}
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
-                                            {slot.booked}
+                                            {slot.booked > 0 ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openBookedSlots(slot)}
+                                                    title="View taken times"
+                                                    className="group inline-flex flex-col items-center gap-0.5 rounded-lg px-3 py-1.5 transition hover:bg-[#eaf0fb] focus:outline-none focus-visible:ring-2 focus-visible:ring-clinic-blue/25"
+                                                >
+                                                    <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-clinic-ink transition group-hover:text-clinic-blue">
+                                                        {slot.booked}
+                                                        <Users className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-clinic-blue" />
+                                                    </span>
+                                                    <span className="text-[11px] font-medium text-slate-400 underline decoration-dotted underline-offset-2 transition group-hover:text-clinic-blue">
+                                                        View times
+                                                    </span>
+                                                </button>
+                                            ) : (
+                                                <span className="text-[14px] text-slate-400">0</span>
+                                            )}
                                         </td>
                                         <td className="px-7 py-5 text-center">
                                             <span
@@ -286,7 +371,7 @@ export default function Index({ slots = [], filters = {} }) {
                                         </td>
                                         <td className="px-7 py-5 text-center text-[14px] text-slate-600">
                                             {slot.start_time && slot.end_time
-                                                ? `${slot.start_time?.slice(0, 5)} – ${slot.end_time?.slice(0, 5)}`
+                                                ? `${formatTime12h(slot.start_time?.slice(0, 5))} – ${formatTime12h(slot.end_time?.slice(0, 5))}`
                                                 : "—"}
                                         </td>
                                         <td className="px-7 py-5 text-center">
@@ -518,7 +603,10 @@ export default function Index({ slots = [], filters = {} }) {
                                 {editingSlot && editingSlot.booked > 0 && (
                                     <>
                                         {" "}
-                                        Already booked: {editingSlot.booked}.
+                                        Already booked: {editingSlot.booked}
+                                        {editingSlot.taken_slots?.length > 0 &&
+                                            ` (${formatTakenSlots(editingSlot.taken_slots)})`}
+                                        .
                                     </>
                                 )}
                             </p>
@@ -614,6 +702,153 @@ export default function Index({ slots = [], filters = {} }) {
                         </button>
                     </div>
                 </form>
+            </Modal>
+
+            {/* ── Delete Slot Confirmation Modal ── */}
+            <Modal
+                key={deletingSlot?.id ?? "delete-slot"}
+                show={showDeleteModal}
+                onClose={closeDeleteModal}
+                maxWidth="sm"
+                closeable={false}
+            >
+                <div>
+                    <div className="flex items-start gap-4 border-b border-clinic-line px-6 py-5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#fbe5e5] text-[#c14848]">
+                            <Trash2 className="h-5 w-5" />
+                        </span>
+                        <div>
+                            <h2 className="text-[17px] font-semibold text-clinic-ink">
+                                Delete daily slot
+                            </h2>
+                            <p className="mt-0.5 text-[13px] text-slate-500">
+                                {deletingSlot && formatDate(deletingSlot.available_date)}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="px-6 py-5">
+                        {deletingSlot && deletingSlot.booked > 0 && !deletingIsEnded ? (
+                            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] leading-relaxed text-red-700">
+                                This day already has {deletingSlot.booked} booked
+                                appointment{deletingSlot.booked === 1 ? "" : "s"}
+                                {deletingSlot.taken_slots?.length > 0 &&
+                                    ` (${formatTakenSlots(deletingSlot.taken_slots)})`}
+                                , so it cannot be deleted. Close the day instead if
+                                you want to stop new bookings.
+                            </div>
+                        ) : deletingSlot && deletingSlot.booked > 0 && deletingIsEnded ? (
+                            <div className="rounded-xl border border-clinic-line bg-slate-50 px-4 py-3 text-[13px] leading-relaxed text-slate-600">
+                                This day has already ended with {deletingSlot.booked} historical
+                                booking{deletingSlot.booked === 1 ? "" : "s"}
+                                {deletingSlot.taken_slots?.length > 0 &&
+                                    ` (${formatTakenSlots(deletingSlot.taken_slots)})`}
+                                . Deleting it only removes the day&rsquo;s configuration —
+                                appointment history is kept. This cannot be undone.
+                            </div>
+                        ) : (
+                            <p className="text-[14px] leading-relaxed text-slate-600">
+                                Delete the slot for{" "}
+                                {deletingSlot && formatDate(deletingSlot.available_date)}
+                                {deletingSlot?.start_time && deletingSlot?.end_time &&
+                                    ` (${formatTime12h(deletingSlot.start_time.slice(0, 5))} – ${formatTime12h(deletingSlot.end_time.slice(0, 5))})`}
+                                ? Patients will no longer be able to book this date.
+                                This cannot be undone.
+                            </p>
+                        )}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-3 border-t border-clinic-line bg-slate-50/60 px-6 py-4">
+                        <button
+                            type="button"
+                            onClick={closeDeleteModal}
+                            disabled={deleteProcessing}
+                            className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink hover:bg-slate-50 disabled:opacity-50"
+                        >
+                            Cancel
+                        </button>
+                        {canDeleteSlot && (
+                            <button
+                                type="button"
+                                onClick={confirmDeleteSlot}
+                                disabled={deleteProcessing}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#c14848] px-5 py-2.5 text-[14px] font-semibold text-white transition hover:bg-[#a93a3a] disabled:opacity-50"
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                {deleteProcessing ? "Deleting..." : "Delete slot"}
+                            </button>
+                        )}
+                    </div>
+                </div>
+            </Modal>
+
+            {/* ── Booked Slots Modal ── */}
+            <Modal
+                key={bookedSlot?.id ?? "booked-slots"}
+                show={showBookedModal}
+                onClose={closeBookedSlots}
+                maxWidth="sm"
+                closeable={false}
+            >
+                <div>
+                    <div className="flex items-start gap-4 border-b border-clinic-line px-6 py-5">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#eaf0fb] text-clinic-blue">
+                            <Users className="h-5 w-5" />
+                        </span>
+                        <div>
+                            <h2 className="text-[17px] font-semibold text-clinic-ink">
+                                Booked slots
+                            </h2>
+                            <p className="mt-0.5 text-[13px] text-slate-500">
+                                {bookedSlot && formatDate(bookedSlot.available_date)}
+                                {bookedSlot?.start_time && bookedSlot?.end_time &&
+                                    ` · ${formatTime12h(bookedSlot.start_time.slice(0, 5))} – ${formatTime12h(bookedSlot.end_time.slice(0, 5))}`}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="px-6 py-5">
+                        <p className="text-[13px] text-slate-500">
+                            {bookedSlot?.booked} of {bookedSlot?.max_slots} slots taken
+                            {bookedSlot &&
+                                (isSlotEnded(bookedSlot)
+                                    ? " · day ended"
+                                    : ` · ${bookedSlot.remaining} remaining`)}
+                        </p>
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            {(bookedSlot?.taken_slots || []).map((time, index) => (
+                                <span
+                                    key={`${time}-${index}`}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#dcf2ec] px-3 py-1.5 text-[13px] font-semibold text-[#1f7a63]"
+                                >
+                                    <Clock className="h-3.5 w-3.5" />
+                                    {formatTime12h(time)}
+                                </span>
+                            ))}
+                            {(bookedSlot?.taken_slots || []).length === 0 && (
+                                <p className="text-[13px] text-slate-400">
+                                    No specific times recorded.
+                                </p>
+                            )}
+                        </div>
+
+                        <p className="mt-4 text-[12px] leading-relaxed text-slate-400">
+                            Times shown are the appointment start times patients booked
+                            for this day.
+                        </p>
+                    </div>
+
+                    <div className="flex items-center justify-end border-t border-clinic-line bg-slate-50/60 px-6 py-4">
+                        <button
+                            type="button"
+                            onClick={closeBookedSlots}
+                            className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink hover:bg-slate-50"
+                        >
+                            Close
+                        </button>
+                    </div>
+                </div>
             </Modal>
         </ClinicLayout>
     );

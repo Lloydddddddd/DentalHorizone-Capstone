@@ -46,6 +46,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
     Route::post('/billing/{bill}/pay', [BillingController::class, 'recordPayment'])->name('billing.pay');
     Route::put('/billing/{bill}/items', [BillingController::class, 'updateItems'])->name('billing.items');
+Route::get('/billing/{bill}/payments/{payment}/receipt', [BillingController::class, 'receipt'])
+    ->whereNumber('bill')
+    ->whereNumber('payment')
+    ->name('billing.receipt');
 
     // Profile
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

@@ -1,0 +1,17 @@
+# Billing
+
+Billing within Dental Horizone: what patients owe for services, what they have paid, and the documents that prove it.
+
+## Language
+
+**Receipt**:
+A frozen, printable proof of one **Payment** against a **Bill**, captured at the moment that payment is recorded. A bill with several payments has several receipts, but they become downloadable only once the bill is fully paid.
+_Avoid_: Invoice, billing receipt (unqualified), statement
+
+**Bill**:
+The charges for one appointment visit: line items, discount, total, amount paid, and balance. Paid bills are final and can no longer be adjusted.
+_Avoid_: Invoice, charge
+
+**Void Bill**:
+A **Bill** whose appointment was cancelled; it stays on record for history but contributes nothing to balances or totals paid, and any **Receipt** issued for it is marked VOID.
+_Avoid_: Cancelled bill (use Void Bill), deleted bill

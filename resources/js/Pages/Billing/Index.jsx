@@ -33,6 +33,14 @@ export default function BillingIndex({ bills = [], services = [] }) {
     const [paymentError, setPaymentError] = useState(null);
     const [processing, setProcessing] = useState(false);
 
+    // Receipt modal state
+    const [receiptPaymentId, setReceiptPaymentId] = useState(null);
+    const [showReceiptModal, setShowReceiptModal] = useState(false);
+    const [receiptPayload, setReceiptPayload] = useState(null);
+    const [receiptIsVoid, setReceiptIsVoid] = useState(false);
+    const [receiptLoading, setReceiptLoading] = useState(false);
+    const [receiptError, setReceiptError] = useState(null);
+
     // Adjust-bill form state
     const [adjustItems, setAdjustItems] = useState([]);
     const [adjustError, setAdjustError] = useState(null);
@@ -72,6 +80,88 @@ export default function BillingIndex({ bills = [], services = [] }) {
         if (!dateString) return "—";
         const d = new Date(dateString);
         return d.toLocaleDateString("en-US", { month: 'short', day: 'numeric', year: 'numeric' });
+    };
+
+    const formatPeso = (value) =>
+        `₱${Number(value || 0).toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+        })}`;
+
+    const openReceipt = async (paymentId) => {
+        if (!selectedBill) return;
+
+        setReceiptPaymentId(paymentId);
+        setShowReceiptModal(true);
+        setReceiptLoading(true);
+        setReceiptError(null);
+        setReceiptPayload(null);
+        setReceiptIsVoid(false);
+
+        try {
+            const response = await fetch(
+                `${route("billing.receipt", [selectedBill.id, paymentId])}?format=json`,
+                {
+                    headers: { Accept: "application/json" },
+                    credentials: "same-origin",
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Failed to load receipt.");
+            }
+
+            const data = await response.json();
+            setReceiptPayload(data.payload);
+            setReceiptIsVoid(!!data.is_void);
+        } catch {
+            setReceiptError("Unable to load this receipt. Please try again.");
+        } finally {
+            setReceiptLoading(false);
+        }
+    };
+
+    // Print via a dedicated print window containing the standalone receipt
+    // document (same frozen snapshot). Printing the in-modal DOM directly
+    // breaks because the dialog's centered/transformed ancestors offset and
+    // paginate the sheet incorrectly; the standalone document prints cleanly.
+    const printReceipt = () => {
+        if (!selectedBill || !receiptPaymentId) return;
+
+        const url = route("billing.receipt", [
+            selectedBill.id,
+            receiptPaymentId,
+        ]);
+        const printWindow = window.open(url, "_blank");
+
+        if (!printWindow) {
+            window.location.href = url;
+            return;
+        }
+
+        const startPrint = () => {
+            setTimeout(() => {
+                try {
+                    printWindow.focus();
+                    printWindow.print();
+                } catch {
+                    // Popup was closed before printing; nothing to do.
+                }
+            }, 250);
+        };
+
+        if (printWindow.document?.readyState === "complete") {
+            startPrint();
+        } else {
+            printWindow.addEventListener("load", startPrint);
+        }
+
+        printWindow.addEventListener("afterprint", () => {
+            try {
+                printWindow.close();
+            } catch {
+                // Already closed by the user.
+            }
+        });
     };
 
     const openView = (bill) => {
@@ -872,6 +962,58 @@ export default function BillingIndex({ bills = [], services = [] }) {
                             </span>
                         </div>
 
+                        {(selectedBill.payments || []).length > 0 && (
+                            <div className="px-8 pb-6">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">
+                                    Payments
+                                </p>
+                                <div className="space-y-2">
+                                    {selectedBill.payments.map((payment) => {
+                                        const canPrintReceipt =
+                                            getBillStatus(selectedBill) === "paid" ||
+                                            selectedBill.is_cancelled;
+
+                                        return (
+                                            <div
+                                                key={payment.id}
+                                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-clinic-line px-4 py-3"
+                                            >
+                                                <div>
+                                                    <p className="text-[13px] font-medium text-clinic-ink">
+                                                        {formatDate(payment.payment_date)}
+                                                    </p>
+                                                    <p className="text-[12px] text-slate-400">
+                                                        {payment.payment_method || "—"}
+                                                    </p>
+                                                </div>
+                                                <span className="text-[13px] font-semibold text-clinic-ink">
+                                                    ₱{Number(payment.amount).toLocaleString(undefined, {minimumFractionDigits: 2})}
+                                                </span>
+                                                {canPrintReceipt && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            openReceipt(payment.id)
+                                                        }
+                                                        className="inline-flex items-center gap-1.5 rounded-lg border border-clinic-line bg-white px-3 py-1.5 text-[12px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
+                                                    >
+                                                        <FileText className="h-3.5 w-3.5" />
+                                                        Print receipt
+                                                    </button>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                {getBillStatus(selectedBill) !== "paid" &&
+                                    !selectedBill.is_cancelled && (
+                                        <p className="mt-2 text-[12px] text-slate-400">
+                                            Receipts become available once this bill is fully paid.
+                                        </p>
+                                    )}
+                            </div>
+                        )}
+
                         <div className="px-8 pb-6 flex justify-between items-center">
                             <p className="text-[11px] text-slate-400">Record created {formatDate(selectedBill.billing_date)}</p>
                             <button
@@ -884,6 +1026,221 @@ export default function BillingIndex({ bills = [], services = [] }) {
                         </div>
                     </div>
                 )}
+            </Modal>
+
+            {/* RECEIPT MODAL */}
+            <Modal
+                show={showReceiptModal}
+                onClose={() => setShowReceiptModal(false)}
+                maxWidth="3xl"
+                closeable={false}
+            >
+                <div className="flex max-h-[90vh] flex-col">
+                    <div className="overflow-y-auto">
+                        {receiptLoading && (
+                            <p className="px-8 py-16 text-center text-[14px] text-slate-500">
+                                Loading receipt…
+                            </p>
+                        )}
+
+                        {!receiptLoading && receiptError && (
+                            <div className="m-8 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700">
+                                {receiptError}
+                            </div>
+                        )}
+
+                        {!receiptLoading && !receiptError && receiptPayload && (
+                            <div id="receipt-print-sheet" className="relative overflow-hidden bg-white p-6 sm:p-8">
+                                {receiptIsVoid && (
+                                    <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                                        <span className="-rotate-12 text-[90px] font-extrabold tracking-[0.18em] text-red-600/10">
+                                            VOID
+                                        </span>
+                                    </div>
+                                )}
+
+                                <div className="relative">
+                                    <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-clinic-navy pb-5">
+                                        <div>
+                                            <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-clinic-navy">
+                                                {receiptPayload.clinic.name}
+                                            </p>
+                                            <p className="mt-1 text-[12px] text-slate-500">
+                                                Payment receipt
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <h2 className="text-[28px] font-semibold leading-tight tracking-[-0.02em] text-clinic-ink">
+                                                Receipt
+                                            </h2>
+                                            {receiptIsVoid && (
+                                                <span className="mt-2 inline-block rounded-full border border-red-300 bg-red-50 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-red-700">
+                                                    VOID
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-4 border-b border-clinic-line py-5 sm:grid-cols-4">
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Receipt number</p>
+                                            <p className="mt-1 break-words font-semibold text-clinic-ink">{receiptPayload.receipt_number}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Bill number</p>
+                                            <p className="mt-1 font-semibold text-clinic-ink">#{receiptPayload.bill.number}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Billing date</p>
+                                            <p className="mt-1 font-semibold text-clinic-ink">{receiptPayload.bill.billing_date}</p>
+                                        </div>
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Issued</p>
+                                            <p className="mt-1 font-semibold text-clinic-ink">
+                                                {new Date(receiptPayload.issued_at).toLocaleString("en-US", {
+                                                    month: "short",
+                                                    day: "numeric",
+                                                    year: "numeric",
+                                                    hour: "numeric",
+                                                    minute: "2-digit",
+                                                })}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid gap-6 border-b border-clinic-line py-5 sm:grid-cols-2">
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Received from</p>
+                                            <p className="mt-1 font-semibold text-clinic-ink">{receiptPayload.patient.name}</p>
+                                            {receiptPayload.patient.phone && (
+                                                <p className="text-slate-500">{receiptPayload.patient.phone}</p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Clinic</p>
+                                            <p className="mt-1 font-semibold text-clinic-ink">{receiptPayload.clinic.name}</p>
+                                            {receiptPayload.clinic.address && (
+                                                <p className="text-slate-500">{receiptPayload.clinic.address}</p>
+                                            )}
+                                            {receiptPayload.clinic.phone && (
+                                                <p className="text-slate-500">{receiptPayload.clinic.phone}</p>
+                                            )}
+                                            {receiptPayload.clinic.email && (
+                                                <p className="text-slate-500">{receiptPayload.clinic.email}</p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-6 overflow-x-auto">
+                                        <table className="w-full min-w-[520px] border-collapse text-left">
+                                            <thead>
+                                                <tr className="border-b border-slate-300 text-[10.5px] font-bold uppercase tracking-[0.1em] text-slate-400">
+                                                    <th className="pb-2 pr-3 font-bold">Service</th>
+                                                    <th className="pb-2 pr-3 font-bold">Description</th>
+                                                    <th className="pb-2 pr-3 text-right font-bold">Qty</th>
+                                                    <th className="pb-2 pr-3 text-right font-bold">Unit price</th>
+                                                    <th className="pb-2 text-right font-bold">Subtotal</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(receiptPayload.items || []).map((item, idx) => (
+                                                    <tr key={idx} className="border-b border-clinic-line align-top">
+                                                        <td className="py-2.5 pr-3">
+                                                            <span className="font-semibold text-clinic-ink">{item.name}</span>
+                                                            {item.teeth?.length > 0 && (
+                                                                <span className="block text-[12px] text-slate-500">
+                                                                    Tooth {item.teeth.join(", ")}
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td className="py-2.5 pr-3 text-slate-600">{item.description || "—"}</td>
+                                                        <td className="py-2.5 pr-3 text-right text-slate-600">{item.quantity}</td>
+                                                        <td className="py-2.5 pr-3 text-right text-slate-600">{formatPeso(item.unit_price)}</td>
+                                                        <td className="py-2.5 text-right font-medium text-clinic-ink">{formatPeso(item.subtotal)}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+
+                                    <div className="ml-auto mt-5 w-full max-w-[320px] border-t border-clinic-line pt-2 text-[13px]">
+                                        <div className="flex justify-between py-1 text-slate-600">
+                                            <span>Subtotal</span>
+                                            <span>{formatPeso(receiptPayload.bill.subtotal)}</span>
+                                        </div>
+                                        <div className="flex justify-between py-1 text-slate-600">
+                                            <span>Discount</span>
+                                            <span>{formatPeso(receiptPayload.bill.discount)}</span>
+                                        </div>
+                                        <div className="mt-1 flex justify-between border-t border-slate-300 pt-2.5 text-[15px] font-bold text-clinic-ink">
+                                            <span>Total</span>
+                                            <span>{formatPeso(receiptPayload.bill.total)}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="mt-8 rounded-xl border border-clinic-line bg-slate-50 p-4 text-[13px]">
+                                        <h3 className="mb-2 text-[15px] font-semibold text-clinic-ink">Payment received</h3>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Date</span>
+                                            <span className="text-clinic-ink">{receiptPayload.payment.date}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Method</span>
+                                            <span className="text-clinic-ink">{receiptPayload.payment.method || "Not recorded"}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Amount for this payment</span>
+                                            <span className="font-semibold text-clinic-ink">{formatPeso(receiptPayload.payment.amount)}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Total paid on this bill</span>
+                                            <span className="text-clinic-ink">{formatPeso(receiptPayload.bill.amount_paid)}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Balance after this payment</span>
+                                            <span className="font-semibold text-clinic-ink">{formatPeso(receiptPayload.bill.balance)}</span>
+                                        </div>
+                                        <div className="flex justify-between gap-4 py-0.5">
+                                            <span className="text-slate-500">Bill status at this payment</span>
+                                            <span className="text-clinic-ink">{receiptPayload.bill.status}</span>
+                                        </div>
+                                    </div>
+
+                                    {receiptIsVoid && (
+                                        <div className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center text-[13px] font-semibold text-red-800">
+                                            This receipt is marked VOID and is not a valid charge. Please contact the clinic with any questions.
+                                        </div>
+                                    )}
+
+                                    <p className="mt-8 border-t border-clinic-line pt-4 text-[11.5px] text-slate-400">
+                                        This receipt was system-generated by {receiptPayload.clinic.name} and captures the bill
+                                        exactly as it was when the payment above was recorded. Please contact the clinic if anything
+                                        here looks incorrect.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 border-t border-clinic-line px-6 py-4">
+                        <button
+                            type="button"
+                            onClick={() => setShowReceiptModal(false)}
+                            className="rounded-xl border border-clinic-line bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-ink transition hover:bg-slate-50"
+                        >
+                            Close
+                        </button>
+                        <button
+                            type="button"
+                            onClick={printReceipt}
+                            disabled={!receiptPayload || receiptLoading}
+                            className="inline-flex items-center gap-2 rounded-xl bg-clinic-navy px-5 py-2.5 text-[14px] font-semibold text-white shadow-sm transition hover:bg-[#0f3a5c] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <FileText className="h-4 w-4" />
+                            Download / Print
+                        </button>
+                    </div>
+                </div>
             </Modal>
 
             <Modal 
