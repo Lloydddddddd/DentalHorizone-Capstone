@@ -7,6 +7,7 @@ use App\Models\DentistAvailability;
 use App\Models\Patient;
 use App\Models\Service;
 use App\Services\AuditLogger;
+use App\Services\PatientAccountMailer;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -342,11 +343,14 @@ class AppointmentController extends Controller
 
     public function publicStore(Request $request)
     {
+        $portalPatient = $request->user('patient');
+        $isPortalBooking = $portalPatient !== null;
+
         $validated = $request->validate([
-            'patient_name' => 'required|string|max:100',
-            'email' => 'required|email|max:100',
-            'telephone' => 'required|string|max:50',
-            'age' => 'required|integer|min:0',
+            'patient_name' => $isPortalBooking ? 'nullable|string|max:100' : 'required|string|max:100',
+            'email' => $isPortalBooking ? 'nullable|email|max:100' : 'required|email|max:100',
+            'telephone' => $isPortalBooking ? 'nullable|string|max:50' : 'required|string|max:50',
+            'age' => $isPortalBooking ? 'nullable|integer|min:0' : 'required|integer|min:0',
             'occupation' => 'nullable|string|max:100',
             'address' => 'nullable|string|max:200',
             'next_appointment' => 'required|date_format:Y-m-d\TH:i',
@@ -356,13 +360,26 @@ class AppointmentController extends Controller
             'note' => 'nullable|string|max:500',
         ]);
 
+        // Signed-in portal bookings always belong to the account holder:
+        // identity fields come from the authenticated record, never input.
+        if ($isPortalBooking) {
+            $validated = array_merge($validated, [
+                'patient_name' => $portalPatient->patient_name,
+                'email' => $portalPatient->email,
+                'telephone' => $portalPatient->telephone ?? '',
+                'age' => $portalPatient->age ?? 0,
+                'occupation' => $portalPatient->occupation,
+                'address' => $portalPatient->address,
+            ]);
+        }
+
         // One booking per email: an address already registered to a patient
         // cannot be used to book again. The booker must use a different
         // email address (staff can still book for returning patients from
         // the staff Appointments module).
-        if ($this->emailIsRegistered($validated['email'])) {
+        if (! $isPortalBooking && $this->emailIsRegistered($validated['email'])) {
             throw ValidationException::withMessages([
-                'email' => 'This email is already being used. Please use a different email address to book an appointment.',
+                'email' => 'This email is already being used. If this is you, please sign in to the patient portal to book an appointment.',
             ]);
         }
 
@@ -399,8 +416,9 @@ class AppointmentController extends Controller
          * happen inside one transaction.
          */
         $appointment = null;
+        $bookedPatient = null;
 
-        DB::transaction(function () use ($validated, $appointmentAt, $dateKey, $timeKey, $serviceIds, $totalDuration, &$appointment) {
+        DB::transaction(function () use ($validated, $appointmentAt, $dateKey, $timeKey, $serviceIds, $totalDuration, &$appointment, &$bookedPatient, $isPortalBooking, $portalPatient) {
             $slot = DentistAvailability::whereDate('available_date', $dateKey)
                 ->lockForUpdate()
                 ->first();
@@ -437,24 +455,28 @@ class AppointmentController extends Controller
 
             // Re-check inside the transaction: a simultaneous booking may
             // have registered this email after the outer check ran.
-            if ($this->emailIsRegistered($validated['email'])) {
+            if (! $isPortalBooking && $this->emailIsRegistered($validated['email'])) {
                 throw ValidationException::withMessages([
-                    'email' => 'This email is already being used. Please use a different email address to book an appointment.',
+                    'email' => 'This email is already being used. If this is you, please sign in to the patient portal to book an appointment.',
                 ]);
             }
 
             // Create the patient for this new email. occupation/address
             // are NOT NULL in the schema, so default them to empty strings.
-            $patient = Patient::firstOrCreate(
-                ['email' => $validated['email']],
-                [
-                    'patient_name' => $validated['patient_name'],
-                    'telephone' => $validated['telephone'],
-                    'age' => $validated['age'],
-                    'occupation' => $validated['occupation'] ?? '',
-                    'address' => $validated['address'] ?? '',
-                ]
-            );
+            $patient = $isPortalBooking
+                ? $portalPatient->fresh()
+                : Patient::firstOrCreate(
+                    ['email' => $validated['email']],
+                    [
+                        'patient_name' => $validated['patient_name'],
+                        'telephone' => $validated['telephone'],
+                        'age' => $validated['age'],
+                        'occupation' => $validated['occupation'] ?? '',
+                        'address' => $validated['address'] ?? '',
+                    ]
+                );
+
+            $bookedPatient = $patient;
 
             $appointment = Appointment::create([
                 'patient_id' => $patient->id,
@@ -523,6 +545,10 @@ class AppointmentController extends Controller
                     .' on '.$this->auditDate($appointment->getRawOriginal('next_appointment'))
                     .". Services: {$serviceNames}. Status: {$appointment->visit_status}."
             );
+
+            if ($bookedPatient && $bookedPatient->shouldReceiveActivationEmail()) {
+                app(PatientAccountMailer::class)->sendSetPasswordLink($bookedPatient);
+            }
         }
 
         return redirect()->back()->with('success', 'Your appointment request has been submitted!');

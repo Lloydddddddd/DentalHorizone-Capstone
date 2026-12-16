@@ -2,13 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Inertia\Inertia;
-use App\Models\Patient;
 use App\Models\ArchivedPatient;
+use App\Models\Patient;
 use App\Services\AuditLogger;
-use Illuminate\Support\Facades\Redirect;
+use App\Services\PatientAccountMailer;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redirect;
+use Inertia\Inertia;
 
 class PatientController extends Controller
 {
@@ -33,9 +34,9 @@ class PatientController extends Controller
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->where('patient_name', 'like', "%{$search}%")
-                  ->orWhere('telephone', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('occupation', 'like', "%{$search}%");
+                    ->orWhere('telephone', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('occupation', 'like', "%{$search}%");
             });
         }
 
@@ -45,17 +46,17 @@ class PatientController extends Controller
         $totalPatients = Patient::count();
 
         return Inertia::render('Patients/Index', [
-            'patients'      => $patients,
+            'patients' => $patients,
             'totalPatients' => $totalPatients,
-            'q'             => $search,
-            'sort'          => $sort,
+            'q' => $search,
+            'sort' => $sort,
         ]);
     }
 
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
+    public function store(Request $request, PatientAccountMailer $mailer)
     {
         $data = $request->validate([
             'patient_name' => 'required|string|max:100',
@@ -63,13 +64,17 @@ class PatientController extends Controller
             'occupation' => 'nullable|string|max:100',
             'telephone' => 'nullable|string|max:50',
             'address' => 'nullable|string|max:200',
-            'email' => 'nullable|email|max:150',
+            'email' => $this->emailRule(),
         ]);
 
         // Normalize optional age values so they write cleanly to the database.
         $data['age'] = $data['age'] === '' ? 0 : $data['age'];
 
         $patient = Patient::create($data);
+
+        if ($patient->shouldReceiveActivationEmail()) {
+            $mailer->sendSetPasswordLink($patient);
+        }
 
         AuditLogger::record(
             'created',
@@ -87,6 +92,7 @@ class PatientController extends Controller
     public function show(string $id)
     {
         $patient = Patient::findOrFail($id);
+
         return Inertia::render('Patients/Show', [
             'patient' => $patient,
         ]);
@@ -252,7 +258,7 @@ class PatientController extends Controller
     public function create()
     {
         return Inertia::render('Patients/Form', [
-            'patient' => new Patient(),
+            'patient' => new Patient,
         ]);
     }
 
@@ -262,6 +268,7 @@ class PatientController extends Controller
     public function edit(string $id)
     {
         $patient = Patient::findOrFail($id);
+
         return Inertia::render('Patients/Form', [
             'patient' => $patient,
         ]);
@@ -270,9 +277,10 @@ class PatientController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(Request $request, string $id)
+    public function update(Request $request, string $id, PatientAccountMailer $mailer)
     {
         $patient = Patient::findOrFail($id);
+        $previousEmail = $patient->email;
 
         $data = $request->validate([
             'patient_name' => 'required|string|max:100',
@@ -280,7 +288,7 @@ class PatientController extends Controller
             'occupation' => 'nullable|string|max:100',
             'telephone' => 'nullable|string|max:50',
             'address' => 'nullable|string|max:200',
-            'email' => 'nullable|email|max:150',
+            'email' => $this->emailRule($patient->id),
         ]);
 
         $data['age'] = $data['age'] === '' ? 0 : $data['age'];
@@ -295,6 +303,10 @@ class PatientController extends Controller
         ]);
 
         $patient->update($data);
+
+        if ($patient->email !== $previousEmail && $patient->shouldReceiveActivationEmail()) {
+            $mailer->sendSetPasswordLink($patient);
+        }
 
         $changes = AuditLogger::changes($before, $patient->only(array_keys($before)), [
             'patient_name' => 'name',
@@ -402,13 +414,14 @@ class PatientController extends Controller
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->where('patient_name', 'like', "%{$search}%")
-                  ->orWhere('telephone', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%")
-                  ->orWhere('occupation', 'like', "%{$search}%");
+                    ->orWhere('telephone', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('occupation', 'like', "%{$search}%");
             });
         }
 
         $archived = $query->paginate(20)->withQueryString();
+
         return Inertia::render('ArchivedPatients/Index', [
             'archivedPatients' => $archived,
             'q' => $search,
@@ -454,5 +467,29 @@ class PatientController extends Controller
         );
 
         return Redirect::route('archived-patients.index')->with('success', 'Patient restored.');
+    }
+
+    /**
+     * One email identifies exactly one Patient (the portal login ID).
+     * Comparison is case-insensitive, matching the booking duplicate check.
+     */
+    private function emailRule(?int $ignorePatientId = null): array
+    {
+        return [
+            'nullable',
+            'email',
+            'max:150',
+            function (string $attribute, mixed $value, \Closure $fail) use ($ignorePatientId) {
+                if (blank($value)) {
+                    return;
+                }
+
+                $existing = Patient::findByEmail($value);
+
+                if ($existing && $existing->id !== $ignorePatientId) {
+                    $fail('This email is already registered to another patient.');
+                }
+            },
+        ];
     }
 }

@@ -199,6 +199,12 @@ export default function Landing() {
                             </Link>
                         ) : (
                             <>
+                                <Link
+                                    href={route("login")}
+                                    className="hidden sm:inline-flex rounded-full border border-white/30 px-4 sm:px-5 py-2 text-[13px] sm:text-[14px] font-semibold text-white transition hover:bg-white/10"
+                                >
+                                    Login
+                                </Link>
                                 <button
                                     onClick={() => scrollTo("contact")}
                                     className="hidden sm:flex items-center gap-2 rounded-full bg-white px-5 py-2 text-[14px] font-semibold text-clinic-navy transition hover:bg-slate-100"
@@ -222,6 +228,7 @@ export default function Landing() {
                     <div className="md:hidden border-t border-white/10 bg-clinic-navy px-4 py-3 space-y-1">
                         <button onClick={() => scrollTo("services")} className="block w-full text-left rounded-lg px-3 py-2.5 text-[14px] font-medium hover:bg-white/10">Services</button>
                         <button onClick={() => scrollTo("contact")} className="block w-full text-left rounded-lg px-3 py-2.5 text-[14px] font-medium hover:bg-white/10">Contact</button>
+                        <Link href={route("login")} className="block w-full text-left rounded-lg px-3 py-2.5 text-[14px] font-medium hover:bg-white/10">Login</Link>
                         <button onClick={() => scrollTo("contact")} className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-semibold text-clinic-navy">
                             Book a visit <ArrowRight className="h-4 w-4" />
                         </button>

@@ -270,6 +270,11 @@ export default function Login({ status, canResetPassword }) {
                                     </div>
                                     <p className="mt-4 text-center text-[12.5px] leading-relaxed text-slate-400">
                                         Trouble signing in? Contact your clinic administrator.
+                                        <br />
+                                        Patient forgot your password?{' '}
+                                        <Link href={route('patient.password.request')} className="font-semibold text-clinic-blue hover:text-clinic-navy">
+                                            Get a patient set-password link
+                                        </Link>
                                     </p>
                                 </div>
                             </div>
