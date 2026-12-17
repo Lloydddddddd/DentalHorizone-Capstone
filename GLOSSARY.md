@@ -5,8 +5,8 @@ Billing within Dental Horizone: what patients owe for services, what they have p
 ## Language
 
 **Receipt**:
-A frozen, printable proof of one **Payment** against a **Bill**, captured at the moment that payment is recorded. A bill with several payments has several receipts, but they become downloadable only once the bill is fully paid.
-_Avoid_: Invoice, billing receipt (unqualified), statement
+The single frozen, printable proof of a **Bill** once it is fully paid, created when the final **Payment** is recorded and listing every payment made on the bill. Partial payments have no receipt of their own.
+_Avoid_: Invoice, billing receipt (unqualified), statement, per-payment receipt
 
 **Bill**:
 The charges for one appointment visit: line items, discount, total, amount paid, and balance. Paid bills are final and can no longer be adjusted.

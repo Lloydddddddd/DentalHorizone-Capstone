@@ -296,15 +296,18 @@ class BillingController extends Controller
                     'updated_at' => Carbon::now(),
                 ]);
 
-                // Freeze this payment's receipt atomically with the payment:
-                // if the snapshot cannot be created, the payment rolls back.
-                $this->freezeReceipt(
-                    (int) $bill->id,
-                    (int) $paymentId,
-                    $newAmountPaid,
-                    $newBalance,
-                    $this->paymentStatusLabel($status)
-                );
+                // Freeze the bill's single receipt atomically with its final
+                // payment: partial payments get no receipt of their own, the
+                // finished receipt lists the whole payment history instead.
+                if ($status === 'paid') {
+                    $this->freezeReceipt(
+                        (int) $bill->id,
+                        (int) $paymentId,
+                        $newAmountPaid,
+                        $newBalance,
+                        $this->paymentStatusLabel($status)
+                    );
+                }
             }
         });
 
@@ -372,7 +375,8 @@ class BillingController extends Controller
     }
 
     /**
-     * Print one payment's frozen receipt.
+     * Print a bill's single frozen receipt (its final payment's receipt,
+     * which lists the full payment history).
      *
      * Staff may print any bill; patients (via the patient.receipt route)
      * may print only their own bills. Only fully paid bills offer a receipt.
@@ -418,7 +422,18 @@ class BillingController extends Controller
             abort(404);
         }
 
-        $receipt = BillReceipt::where('payment_id', $payment->id)->first();
+        // One printable receipt per bill: only its final (settling) payment
+        // resolves to the receipt, which lists the full payment history.
+        $latestPaymentId = DB::table('payments')
+            ->where('bill_id', $bill->id)
+            ->max('id');
+
+        if ((int) $payment->id !== (int) $latestPaymentId) {
+            abort(404);
+        }
+
+        $receipt = BillReceipt::where('payment_id', $payment->id)->first()
+            ?? BillReceipt::where('bill_id', $bill->id)->first();
 
         if (! $receipt) {
             $receipt = $this->freezeLegacyReceipt($bill, $payment);
@@ -534,14 +549,33 @@ class BillingController extends Controller
             ->all();
 
         $billingDate = $bill->billing_date ? Carbon::parse($bill->billing_date) : now();
-        $sequence = DB::table('payments')
+
+        $total = round((float) $bill->total_amount, 2);
+        $runningPaid = 0.0;
+
+        $paymentHistory = DB::table('payments')
             ->where('bill_id', $billId)
-            ->where('id', '<=', $paymentId)
-            ->count();
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get()
+            ->map(function ($row) use (&$runningPaid, $total) {
+                $amount = round((float) $row->amount, 2);
+                $runningPaid = round($runningPaid + $amount, 2);
+
+                return [
+                    'date' => Carbon::parse($row->payment_date)->timezone('Asia/Manila')->format('M j, Y g:i A'),
+                    'method' => $row->payment_method,
+                    'amount' => $amount,
+                    'cumulative_paid' => $runningPaid,
+                    'balance_after' => max(0, round($total - $runningPaid, 2)),
+                ];
+            })
+            ->values()
+            ->all();
 
         return [
             'title' => 'Receipt',
-            'receipt_number' => 'DH-'.$billingDate->year.'-'.str_pad((string) $billId, 6, '0', STR_PAD_LEFT).'-P'.$sequence,
+            'receipt_number' => 'DH-'.$billingDate->year.'-'.str_pad((string) $billId, 6, '0', STR_PAD_LEFT),
             'clinic' => [
                 'name' => config('clinic.name', 'Dental Horizone'),
                 'address' => config('clinic.address'),
@@ -570,6 +604,7 @@ class BillingController extends Controller
                 'method' => $payment->payment_method,
                 'amount' => round((float) $payment->amount, 2),
             ],
+            'payment_history' => $paymentHistory,
             'issued_at' => now()->toIso8601String(),
         ];
     }
@@ -607,6 +642,12 @@ class BillingController extends Controller
             // mistake, or one that was not actually performed).
             'deleted_item_ids' => 'nullable|array|max:50',
             'deleted_item_ids.*' => 'required|integer|exists:bill_items,id',
+            // Custom extra charges (description + amount) recorded against a
+            // service on this bill/appointment, e.g. an after-care kit.
+            'extra_charges' => 'nullable|array|max:50',
+            'extra_charges.*.service_id' => 'required|integer|exists:services,id',
+            'extra_charges.*.description' => 'required|string|max:255',
+            'extra_charges.*.amount' => 'required|numeric|min:0.01',
         ]);
 
         $bill = DB::table('bills')->where('id', $billId)->first();
@@ -649,6 +690,7 @@ class BillingController extends Controller
             ->where('bill_items.bill_id', $bill->id)
             ->select(
                 'bill_items.id',
+                'bill_items.service_id',
                 'bill_items.description',
                 'bill_items.quantity',
                 'bill_items.unit_price',
@@ -765,15 +807,64 @@ class BillingController extends Controller
             }
         }
 
+        // Extra charges become custom line items under a service that belongs
+        // to this appointment or bill (including services added in this same
+        // adjustment), mirroring the guard in recordPayment.
+        $extraChargeInserts = [];
+        $extraChargeChanges = [];
+        $extraChargeRows = $validated['extra_charges'] ?? [];
+
+        if ($extraChargeRows !== []) {
+            $allowedServiceIds = array_values(array_unique(array_merge(
+                DB::table('appointment_service')
+                    ->where('appointment_id', $bill->appointment_id)
+                    ->pluck('service_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all(),
+                $billItems->pluck('service_id')->map(fn ($id) => (int) $id)->all(),
+                collect($newItemRows)->pluck('service_id')->map(fn ($id) => (int) $id)->all(),
+            )));
+
+            $chargeCatalog = DB::table('services')
+                ->whereIn('id', collect($extraChargeRows)->pluck('service_id')->all())
+                ->pluck('name', 'id');
+
+            foreach ($extraChargeRows as $index => $charge) {
+                if (! in_array((int) $charge['service_id'], $allowedServiceIds, true)) {
+                    return back()->withErrors([
+                        "extra_charges.$index.service_id" => 'The selected service is not part of this appointment or bill.',
+                    ]);
+                }
+
+                $amount = round((float) $charge['amount'], 2);
+                $description = trim($charge['description']);
+
+                $extraChargeInserts[] = [
+                    'bill_id' => $bill->id,
+                    'service_id' => (int) $charge['service_id'],
+                    'description' => $description,
+                    'quantity' => 1,
+                    'unit_price' => $amount,
+                    'subtotal' => $amount,
+                    'teeth' => null,
+                    'is_added_service' => false,
+                ];
+
+                $extraChargeChanges[] = "extra charge {$description} under "
+                    .($chargeCatalog->get((int) $charge['service_id']) ?? 'service')
+                    ." ({$this->auditMoney($amount)})";
+            }
+        }
+
         // A bill must keep at least one service line; deleting every line
         // is a cancellation, which has its own flow.
-        if ($billItems->count() - count($deletes) + count($inserts) < 1) {
+        if ($billItems->count() - count($deletes) + count($inserts) + count($extraChargeInserts) < 1) {
             return back()->withErrors([
                 'items' => 'A bill must keep at least one service line. Cancel the appointment instead if the whole bill should be removed.',
             ]);
         }
 
-        DB::transaction(function () use ($bill, $updates, $inserts, $deletes) {
+        DB::transaction(function () use ($bill, $updates, $inserts, $deletes, $extraChargeInserts) {
             // Lock and re-read the bill so a payment settling it concurrently
             // cannot be overwritten by this adjustment's recomputation.
             $lockedBill = DB::table('bills')->where('id', $bill->id)->lockForUpdate()->first();
@@ -796,6 +887,13 @@ class BillingController extends Controller
             }
 
             foreach ($inserts as $insert) {
+                DB::table('bill_items')->insert($insert + [
+                    'created_at' => Carbon::now(),
+                    'updated_at' => Carbon::now(),
+                ]);
+            }
+
+            foreach ($extraChargeInserts as $insert) {
                 DB::table('bill_items')->insert($insert + [
                     'created_at' => Carbon::now(),
                     'updated_at' => Carbon::now(),
@@ -858,6 +956,7 @@ class BillingController extends Controller
 
         $allChanges = array_merge(
             $priceChanges,
+            $extraChargeChanges,
             array_map(fn (string $added) => "added {$added}", $addedServices),
             array_map(fn (string $removed) => "removed {$removed}", $removedServices)
         );

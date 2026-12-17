@@ -164,7 +164,8 @@ export default function Dashboard({ patient, appointments = [], bills = [], outs
                                                     </span>
                                                     <span className="flex items-center gap-3">
                                                         <span className="font-semibold text-clinic-ink">{peso(payment.amount)}</span>
-                                                        {bill.payment_status === 'paid' && !bill.is_cancelled && (
+                                                        {bill.payment_status === 'paid' && !bill.is_cancelled &&
+                                                            payment.id === Math.max(...bill.payments.map((p) => Number(p.id))) && (
                                                             <a
                                                                 href={route('patient.receipt', [bill.id, payment.id])}
                                                                 target="_blank"

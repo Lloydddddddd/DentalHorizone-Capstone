@@ -104,7 +104,7 @@ class ReceiptTest extends TestCase
         $this->assertDatabaseCount('bill_receipts', 1);
 
         $receipt = BillReceipt::firstOrFail();
-        $expectedNumber = 'DH-'.now()->year.'-'.str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT).'-P1';
+        $expectedNumber = 'DH-'.now()->year.'-'.str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT);
 
         $this->assertSame($expectedNumber, $receipt->receipt_number);
         $this->assertSame('Receipt', $receipt->payload['title']);
@@ -135,33 +135,47 @@ class ReceiptTest extends TestCase
             ->assertSee('window.print', false);
     }
 
-    public function test_partial_receipts_stay_locked_until_the_bill_is_fully_paid(): void
+    public function test_partial_payments_have_no_receipt_until_the_final_payment_creates_the_single_receipt(): void
     {
         [$bill] = $this->billWithCleaningItem();
 
         $this->pay($bill, 400)->assertRedirect();
-        $this->assertDatabaseCount('bill_receipts', 1);
+        // No snapshot and no printable receipt for a partial payment.
+        $this->assertDatabaseCount('bill_receipts', 0);
 
         $this->actingAs($this->staff())
             ->get($this->receiptUrl($bill, $this->paymentIdFor($bill, 0)))
             ->assertNotFound();
 
         $this->pay($bill, 600)->assertRedirect();
-        $this->assertDatabaseCount('bill_receipts', 2);
+        $this->assertDatabaseCount('bill_receipts', 1);
 
-        $first = BillReceipt::where('payment_id', $this->paymentIdFor($bill, 0))->firstOrFail();
-        $second = BillReceipt::where('payment_id', $this->paymentIdFor($bill, 1))->firstOrFail();
+        $receipt = BillReceipt::firstOrFail();
+        $this->assertSame(
+            'DH-'.now()->year.'-'.str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT),
+            $receipt->receipt_number
+        );
+        $this->assertEquals(0, $receipt->payload['bill']['balance']);
+        $this->assertEquals(1000, $receipt->payload['bill']['amount_paid']);
 
-        $this->assertStringEndsWith('-P1', $first->receipt_number);
-        $this->assertStringEndsWith('-P2', $second->receipt_number);
-        $this->assertEquals(600, $first->payload['bill']['balance']);
-        $this->assertEquals(400, $first->payload['bill']['amount_paid']);
-        $this->assertEquals(0, $second->payload['bill']['balance']);
-        $this->assertEquals(1000, $second->payload['bill']['amount_paid']);
+        // The single receipt carries the full payment history.
+        $this->assertCount(2, $receipt->payload['payment_history']);
+        $this->assertEquals(400, $receipt->payload['payment_history'][0]['amount']);
+        $this->assertEquals(400, $receipt->payload['payment_history'][0]['cumulative_paid']);
+        $this->assertEquals(600, $receipt->payload['payment_history'][0]['balance_after']);
+        $this->assertEquals(600, $receipt->payload['payment_history'][1]['amount']);
+        $this->assertEquals(1000, $receipt->payload['payment_history'][1]['cumulative_paid']);
+        $this->assertEquals(0, $receipt->payload['payment_history'][1]['balance_after']);
 
+        // Only the final payment's receipt is printable.
         $this->actingAs($this->staff())
             ->get($this->receiptUrl($bill, $this->paymentIdFor($bill, 0)))
-            ->assertOk();
+            ->assertNotFound();
+
+        $this->actingAs($this->staff())
+            ->get($this->receiptUrl($bill, $this->paymentIdFor($bill, 1)))
+            ->assertOk()
+            ->assertSee('Payment history');
     }
 
     public function test_a_legacy_paid_bill_freezes_its_receipt_on_first_download(): void
@@ -180,7 +194,7 @@ class ReceiptTest extends TestCase
             'created_at' => now()->subDays(2),
             'updated_at' => now()->subDays(2),
         ]);
-        DB::table('payments')->insert([
+        $finalPaymentId = DB::table('payments')->insertGetId([
             'bill_id' => $bill->id,
             'amount' => 600,
             'payment_method' => 'Cash',
@@ -191,23 +205,31 @@ class ReceiptTest extends TestCase
 
         $this->assertDatabaseCount('bill_receipts', 0);
 
+        // Earlier (partial) payments have no printable receipt.
         $this->actingAs($this->staff())
             ->get($this->receiptUrl($bill, $firstPaymentId))
+            ->assertNotFound();
+        $this->assertDatabaseCount('bill_receipts', 0);
+
+        $this->actingAs($this->staff())
+            ->get($this->receiptUrl($bill, $finalPaymentId))
             ->assertOk()
             ->assertSee('Receipt');
 
         $this->assertDatabaseCount('bill_receipts', 1);
 
         $receipt = BillReceipt::firstOrFail();
-        $this->assertEquals(400, $receipt->payload['bill']['amount_paid']);
-        $this->assertEquals(600, $receipt->payload['bill']['balance']);
-        $this->assertStringEndsWith('-P1', $receipt->receipt_number);
+        $this->assertEquals(1000, $receipt->payload['bill']['amount_paid']);
+        $this->assertEquals(0, $receipt->payload['bill']['balance']);
+        $this->assertCount(2, $receipt->payload['payment_history']);
+        $this->assertEquals(400, $receipt->payload['payment_history'][0]['amount']);
+        $this->assertEquals(600, $receipt->payload['payment_history'][1]['amount']);
 
         $issuedAt = $receipt->issued_at;
         $payload = $receipt->payload;
 
         $this->actingAs($this->staff())
-            ->get($this->receiptUrl($bill, $firstPaymentId))
+            ->get($this->receiptUrl($bill, $finalPaymentId))
             ->assertOk();
 
         $this->assertDatabaseCount('bill_receipts', 1);

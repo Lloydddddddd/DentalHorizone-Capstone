@@ -135,4 +135,54 @@ class PaidBillAdjustmentTest extends TestCase
     {
         $this->assertSame('unpaid', $bill->payment_status);
     }
+
+    public function test_an_extra_charge_can_be_added_via_adjust_bill(): void
+    {
+        [$bill, $item] = $this->billWithItem('unpaid');
+
+        $this->actingAs($this->staff())->put("/billing/{$bill->id}/items", [
+            'items' => [
+                ['id' => $item->id, 'unit_price' => 1000],
+            ],
+            'extra_charges' => [
+                ['service_id' => $item->service_id, 'description' => 'After-care kit', 'amount' => 250],
+            ],
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('bill_items', [
+            'bill_id' => $bill->id,
+            'service_id' => $item->service_id,
+            'description' => 'After-care kit',
+            'unit_price' => 250,
+            'subtotal' => 250,
+            'quantity' => 1,
+        ]);
+        $this->assertEquals(1250, (float) $bill->fresh()->total_amount);
+        $this->assertEquals(1250, (float) $bill->fresh()->balance);
+    }
+
+    public function test_an_extra_charge_for_an_unrelated_service_is_rejected_in_adjust_bill(): void
+    {
+        [$bill, $item] = $this->billWithItem('unpaid');
+
+        $otherService = Service::create([
+            'name' => 'Jacket',
+            'description' => null,
+            'price' => 500,
+            'duration' => 30,
+            'pricing_type' => Service::PRICING_VARIABLE,
+        ]);
+
+        $this->actingAs($this->staff())->put("/billing/{$bill->id}/items", [
+            'items' => [
+                ['id' => $item->id, 'unit_price' => 1000],
+            ],
+            'extra_charges' => [
+                ['service_id' => $otherService->id, 'description' => 'Not performed', 'amount' => 500],
+            ],
+        ])->assertSessionHasErrors('extra_charges.0.service_id');
+
+        $this->assertDatabaseMissing('bill_items', ['description' => 'Not performed']);
+        $this->assertEquals(1000, (float) $bill->fresh()->total_amount);
+    }
 }
