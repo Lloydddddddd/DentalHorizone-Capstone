@@ -30,7 +30,7 @@ class ReceiptTest extends TestCase
             'patient_name' => 'Libertine Valduhueza',
             'address' => 'Manila',
             'telephone' => '09279017358',
-            'email' => 'libertine@example.com',
+            'email' => 'libertine'.uniqid().'@example.com',
             'age' => 30,
             'occupation' => 'Teacher',
         ]);

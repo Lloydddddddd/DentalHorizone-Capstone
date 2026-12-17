@@ -372,12 +372,14 @@ class BillingController extends Controller
     }
 
     /**
-     * Print one payment's frozen receipt (staff only).
+     * Print one payment's frozen receipt.
      *
-     * Only fully paid bills offer a receipt. A cancelled appointment voids
-     * its bill, so its payments are not printable: the frozen snapshots stay
-     * on record for audit, but staff cannot download them. Pre-feature paid
-     * bills freeze their snapshot on first download.
+     * Staff may print any bill; patients (via the patient.receipt route)
+     * may print only their own bills. Only fully paid bills offer a receipt.
+     * A cancelled appointment voids its bill, so its payments are not
+     * printable: the frozen snapshots stay on record for audit, but they
+     * cannot be downloaded. Pre-feature paid bills freeze their snapshot on
+     * first download, by whichever actor downloads first.
      */
     public function receipt(Request $request, $billId, $paymentId)
     {
@@ -385,6 +387,14 @@ class BillingController extends Controller
 
         if (! $bill) {
             abort(404);
+        }
+
+        if ($request->route()?->getName() === 'patient.receipt') {
+            $patient = $request->user('patient');
+
+            if (! $patient || (int) $bill->patient_id !== (int) $patient->id) {
+                abort(404);
+            }
         }
 
         $payment = DB::table('payments')
@@ -397,6 +407,14 @@ class BillingController extends Controller
         }
 
         if (strtolower((string) $bill->payment_status) !== 'paid') {
+            abort(404);
+        }
+
+        $appointmentStatus = strtolower((string) DB::table('appointments')
+            ->where('id', $bill->appointment_id)
+            ->value('visit_status'));
+
+        if (in_array($appointmentStatus, ['cancelled', 'canceled'], true)) {
             abort(404);
         }
 

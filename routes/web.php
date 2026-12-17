@@ -7,6 +7,9 @@ use App\Http\Controllers\BillingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DentistAvailabilityController;
 use App\Http\Controllers\PatientController;
+use App\Http\Controllers\PatientPortal\AuthController as PatientAuthController;
+use App\Http\Controllers\PatientPortal\PortalController as PatientPortalController;
+use App\Http\Controllers\PatientPortal\ProfileController as PatientProfileController;
 use App\Http\Controllers\PatientVisitHistoryController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
@@ -27,6 +30,40 @@ Route::post('/appointments/public-store', [AppointmentController::class, 'public
     ->name('appointments.publicStore');
 
 Route::get('/login', fn () => Inertia::render('Auth/Login'))->name('login');
+
+/*
+|--------------------------------------------------------------------------
+| Patient Portal (separate guard from staff)
+|--------------------------------------------------------------------------
+*/
+// The separate patient login page is gone: /login accepts both staff and
+// patient credentials. This alias keeps old bookmarks/links working.
+Route::redirect('/patient/login', '/login')->name('patient.login');
+
+Route::middleware('guest:patient')->group(function () {
+    Route::get('/patient/forgot-password', [PatientAuthController::class, 'showForgotPassword'])->name('patient.password.request');
+    Route::post('/patient/forgot-password', [PatientAuthController::class, 'sendForgotPassword'])->name('patient.password.email');
+    Route::get('/patient/reset-password/{token}', [PatientAuthController::class, 'showResetPassword'])->name('patient.password.reset');
+    Route::post('/patient/reset-password', [PatientAuthController::class, 'resetPassword'])->name('patient.password.update');
+});
+
+Route::middleware('auth:patient')->group(function () {
+    Route::post('/patient/logout', [PatientAuthController::class, 'logout'])->name('patient.logout');
+    Route::get('/patient/dashboard', [PatientPortalController::class, 'dashboard'])->name('patient.dashboard');
+    Route::get('/patient/billing/{bill}/payments/{payment}/receipt', [BillingController::class, 'receipt'])
+        ->whereNumber('bill')
+        ->whereNumber('payment')
+        ->name('patient.receipt');
+    Route::get('/patient/book', [PatientPortalController::class, 'bookForm'])->name('patient.book.create');
+    Route::post('/patient/book', [AppointmentController::class, 'publicStore'])->name('patient.book.store');
+    Route::get('/patient/profile', [PatientProfileController::class, 'edit'])->name('patient.profile.edit');
+    Route::patch('/patient/profile', [PatientProfileController::class, 'update'])->name('patient.profile.update');
+});
+
+// Email verification links must work signed-out (clicked from an inbox,
+// possibly on another device): the secret token authorizes completion.
+Route::get('/patient/profile/verify-email/{token}', [PatientProfileController::class, 'verifyEmail'])
+    ->name('patient.profile.verifyEmail');
 // Public availability check (used by Landing page)
 Route::get('/slots/check', [DentistAvailabilityController::class, 'checkAvailability'])->name('slots.check');
 Route::get('/slots/availability', [DentistAvailabilityController::class, 'monthAvailability'])->name('slots.availability');
@@ -46,10 +83,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
     Route::post('/billing/{bill}/pay', [BillingController::class, 'recordPayment'])->name('billing.pay');
     Route::put('/billing/{bill}/items', [BillingController::class, 'updateItems'])->name('billing.items');
-Route::get('/billing/{bill}/payments/{payment}/receipt', [BillingController::class, 'receipt'])
-    ->whereNumber('bill')
-    ->whereNumber('payment')
-    ->name('billing.receipt');
+    Route::get('/billing/{bill}/payments/{payment}/receipt', [BillingController::class, 'receipt'])
+        ->whereNumber('bill')
+        ->whereNumber('payment')
+        ->name('billing.receipt');
 
     // Profile
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
