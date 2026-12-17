@@ -29,7 +29,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
     const [paymentAmount, setPaymentAmount] = useState("");
     const [discountInput, setDiscountInput] = useState("0");
     const [paymentMethod, setPaymentMethod] = useState("cash");
-    const [extraCharges, setExtraCharges] = useState([]);
     const [paymentError, setPaymentError] = useState(null);
     const [processing, setProcessing] = useState(false);
 
@@ -45,6 +44,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
     const [adjustError, setAdjustError] = useState(null);
     const [adjustProcessing, setAdjustProcessing] = useState(false);
     const [newServiceId, setNewServiceId] = useState("");
+    const [adjustExtraCharges, setAdjustExtraCharges] = useState([]);
 
     // A cancelled appointment is always treated as cancelled for filtering,
     // even if its bill status is stale.
@@ -187,7 +187,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
         const discount = Number(bill.discount) || 0;
         setDiscountInput(String(discount));
         setPaymentMethod("cash");
-        setExtraCharges([]);
         setPaymentError(null);
 
         const subtotal = Number(bill.subtotal) || 0;
@@ -197,71 +196,26 @@ export default function BillingIndex({ bills = [], services = [] }) {
         setShowPaymentModal(true);
     };
 
-    // Balance that would remain if these extra charges and this discount were
-    // applied to the currently selected bill.
-    const balanceAfterCharges = (charges, discountValue, bill = selectedBill) => {
+    // Balance that would remain if this discount were applied to the
+    // currently selected bill. Extra charges are added in Adjust Bill, so
+    // this modal only ever shows the bill's saved charges.
+    const balanceWithDiscount = (discountValue, bill = selectedBill) => {
         if (!bill) return 0;
-        const extrasTotal = charges.reduce(
-            (sum, charge) => sum + (Number(charge.amount) || 0),
-            0
+        const total = Math.max(
+            0,
+            (Number(bill.subtotal) || 0) - (Number(discountValue) || 0)
         );
-        const subtotal = (Number(bill.subtotal) || 0) + extrasTotal;
-        const total = Math.max(0, subtotal - (Number(discountValue) || 0));
         return Math.max(0, total - (Number(bill.amount_paid) || 0));
     };
 
     const changeDiscount = (value) => {
         setDiscountInput(value);
-        setPaymentAmount(String(balanceAfterCharges(extraCharges, value)));
-    };
-
-    const addExtraCharge = (serviceId) => {
-        setExtraCharges((prev) => [
-            ...prev,
-            { service_id: serviceId, description: "", amount: "" },
-        ]);
-    };
-
-    const updateExtraCharge = (index, patch) => {
-        const next = extraCharges.map((charge, i) =>
-            i === index ? { ...charge, ...patch } : charge
-        );
-        setExtraCharges(next);
-        setPaymentAmount(String(balanceAfterCharges(next, discountInput)));
-    };
-
-    const removeExtraCharge = (index) => {
-        const next = extraCharges.filter((_, i) => i !== index);
-        setExtraCharges(next);
-        setPaymentAmount(String(balanceAfterCharges(next, discountInput)));
+        setPaymentAmount(String(balanceWithDiscount(value)));
     };
 
     const handleRecordPayment = (e) => {
         e.preventDefault();
         setPaymentError(null);
-
-        const preparedCharges = extraCharges
-            .filter(
-                (charge) =>
-                    (charge.description || "").trim() !== "" ||
-                    (Number(charge.amount) || 0) > 0
-            )
-            .map((charge) => ({
-                service_id: charge.service_id,
-                description: (charge.description || "").trim(),
-                amount: Number(charge.amount) || 0,
-            }));
-
-        if (
-            preparedCharges.some(
-                (charge) => !charge.description || charge.amount <= 0
-            )
-        ) {
-            setPaymentError(
-                "Each extra charge needs a description and an amount greater than zero."
-            );
-            return;
-        }
 
         setProcessing(true);
 
@@ -271,7 +225,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                 amount: Number(paymentAmount) || 0,
                 discount: Number(discountInput) || 0,
                 payment_method: paymentMethod,
-                extra_charges: preparedCharges,
             },
             {
                 preserveScroll: true,
@@ -295,12 +248,8 @@ export default function BillingIndex({ bills = [], services = [] }) {
 
     // Live calculation for the modal
     const baseSubtotal = Number(selectedBill?.subtotal) || 0;
-    const extraChargesTotal = extraCharges.reduce(
-        (sum, charge) => sum + (Number(charge.amount) || 0),
-        0
-    );
     const currentDiscount = Math.max(0, parseFloat(discountInput) || 0);
-    const newSubtotal = baseSubtotal + extraChargesTotal;
+    const newSubtotal = baseSubtotal;
     const newTotalAmount = Math.max(0, newSubtotal - currentDiscount);
     const newBalance = Math.max(
         0,
@@ -361,6 +310,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
         );
         setAdjustError(null);
         setNewServiceId("");
+        setAdjustExtraCharges([]);
         setShowAdjustModal(true);
     };
 
@@ -404,6 +354,27 @@ export default function BillingIndex({ bills = [], services = [] }) {
             },
         ]);
         setNewServiceId("");
+    };
+
+    const addAdjustExtraCharge = (serviceId) => {
+        setAdjustExtraCharges((prev) => [
+            ...prev,
+            { service_id: serviceId, description: "", amount: "" },
+        ]);
+    };
+
+    const updateAdjustExtraCharge = (index, patch) => {
+        setAdjustExtraCharges((prev) =>
+            prev.map((charge, i) =>
+                i === index ? { ...charge, ...patch } : charge
+            )
+        );
+    };
+
+    const removeAdjustExtraCharge = (index) => {
+        setAdjustExtraCharges((prev) =>
+            prev.filter((_, i) => i !== index)
+        );
     };
 
     const setAdjustPrice = (index, value) => {
@@ -564,10 +535,15 @@ export default function BillingIndex({ bills = [], services = [] }) {
         );
     };
 
-    const adjustSubtotal = adjustItems
-        .filter((item) => !item.pendingDelete)
-        .reduce(
-            (sum, item) => sum + (Number(item.unit_price) || 0) * item.qty,
+    const adjustSubtotal =
+        adjustItems
+            .filter((item) => !item.pendingDelete)
+            .reduce(
+                (sum, item) => sum + (Number(item.unit_price) || 0) * item.qty,
+                0
+            ) +
+        adjustExtraCharges.reduce(
+            (sum, charge) => sum + (Number(charge.amount) || 0),
             0
         );
     const adjustDiscount = Number(selectedBill?.discount) || 0;
@@ -577,6 +553,29 @@ export default function BillingIndex({ bills = [], services = [] }) {
 
     const saveAdjust = () => {
         if (!selectedBill) return;
+
+        const preparedExtraCharges = adjustExtraCharges
+            .filter(
+                (charge) =>
+                    (charge.description || "").trim() !== "" ||
+                    (Number(charge.amount) || 0) > 0
+            )
+            .map((charge) => ({
+                service_id: Number(charge.service_id),
+                description: (charge.description || "").trim(),
+                amount: Number(charge.amount) || 0,
+            }));
+
+        if (
+            preparedExtraCharges.some(
+                (charge) => !charge.description || charge.amount <= 0
+            )
+        ) {
+            setAdjustError(
+                "Each extra charge needs a description and an amount greater than zero."
+            );
+            return;
+        }
 
         setAdjustProcessing(true);
         setAdjustError(null);
@@ -600,6 +599,7 @@ export default function BillingIndex({ bills = [], services = [] }) {
                         quantity: 1,
                         unit_price: Number(item.unit_price) || 0,
                     })),
+                extra_charges: preparedExtraCharges,
             },
             {
                 preserveScroll: true,
@@ -990,8 +990,14 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                 </p>
                                 <div className="space-y-2">
                                     {selectedBill.payments.map((payment) => {
+                                        // One printable receipt per bill, on
+                                        // its final payment row only.
+                                        const finalPaymentId = Math.max(
+                                            ...selectedBill.payments.map((p) => Number(p.id))
+                                        );
                                         const canPrintReceipt =
-                                            getBillStatus(selectedBill) === "paid";
+                                            getBillStatus(selectedBill) === "paid" &&
+                                            Number(payment.id) === finalPaymentId;
 
                                         return (
                                             <div
@@ -1214,6 +1220,36 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                         </div>
                                     </div>
 
+                                    {(receiptPayload.payment_history?.length || 0) > 1 && (
+                                        <div className="mt-8">
+                                            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                                Payment history
+                                            </h3>
+                                            <table className="mt-3 w-full text-left text-[12.5px]">
+                                                <thead>
+                                                    <tr className="border-b border-clinic-line text-slate-400">
+                                                        <th className="py-2 pr-3 font-semibold">Date</th>
+                                                        <th className="py-2 pr-3 font-semibold">Method</th>
+                                                        <th className="py-2 pr-3 text-right font-semibold">Amount</th>
+                                                        <th className="py-2 pr-3 text-right font-semibold">Cumulative paid</th>
+                                                        <th className="py-2 text-right font-semibold">Balance after</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {receiptPayload.payment_history.map((row, i) => (
+                                                        <tr key={i} className="border-b border-slate-100 text-clinic-ink">
+                                                            <td className="py-2 pr-3">{row.date}</td>
+                                                            <td className="py-2 pr-3">{row.method || "Not recorded"}</td>
+                                                            <td className="py-2 pr-3 text-right">{formatPeso(row.amount)}</td>
+                                                            <td className="py-2 pr-3 text-right">{formatPeso(row.cumulative_paid)}</td>
+                                                            <td className="py-2 text-right">{formatPeso(row.balance_after)}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+
                                     <p className="mt-8 border-t border-clinic-line pt-4 text-[11.5px] text-slate-400">
                                         This receipt was system-generated by {receiptPayload.clinic.name} and captures the bill
                                         exactly as it was when the payment above was recorded. Please contact the clinic if anything
@@ -1284,14 +1320,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
 
                                 <div className="space-y-3">
                                     {paymentServices.map((service) => {
-                                        const pendingCharges = extraCharges
-                                            .map((charge, index) => ({ charge, index }))
-                                            .filter(
-                                                ({ charge }) =>
-                                                    Number(charge.service_id) ===
-                                                    Number(service.id)
-                                            );
-
                                         const savedCharges = (
                                             selectedBill.items || []
                                         ).filter(
@@ -1331,18 +1359,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            addExtraCharge(
-                                                                service.id
-                                                            )
-                                                        }
-                                                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-clinic-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50"
-                                                    >
-                                                        <Plus className="h-3.5 w-3.5" />
-                                                        Add charge
-                                                    </button>
                                                 </div>
 
                                                 {savedCharges.length > 0 && (
@@ -1380,86 +1396,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                                     </div>
                                                 )}
 
-                                                {pendingCharges.length > 0 && (
-                                                    <div className="mt-2.5 space-y-2 border-t border-dashed border-slate-200 pt-2.5">
-                                                        {pendingCharges.map(
-                                                            ({
-                                                                charge,
-                                                                index,
-                                                            }) => (
-                                                                <div
-                                                                    key={index}
-                                                                    className="flex items-center gap-2"
-                                                                >
-                                                                    <input
-                                                                        type="text"
-                                                                        value={
-                                                                            charge.description
-                                                                        }
-                                                                        onChange={(
-                                                                            e
-                                                                        ) =>
-                                                                            updateExtraCharge(
-                                                                                index,
-                                                                                {
-                                                                                    description:
-                                                                                        e
-                                                                                            .target
-                                                                                            .value,
-                                                                                }
-                                                                            )
-                                                                        }
-                                                                        placeholder="Charge description"
-                                                                        maxLength={
-                                                                            255
-                                                                        }
-                                                                        className="min-w-0 flex-1 rounded-lg border border-clinic-line px-2.5 py-1.5 text-[13px] text-clinic-ink placeholder:text-slate-400 focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
-                                                                    />
-                                                                    <div className="relative w-28 shrink-0">
-                                                                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[12px] text-slate-400">
-                                                                            ₱
-                                                                        </span>
-                                                                        <input
-                                                                            type="number"
-                                                                            min="0"
-                                                                            step="0.01"
-                                                                            value={
-                                                                                charge.amount
-                                                                            }
-                                                                            onChange={(
-                                                                                e
-                                                                            ) =>
-                                                                                updateExtraCharge(
-                                                                                    index,
-                                                                                    {
-                                                                                        amount:
-                                                                                            e
-                                                                                                .target
-                                                                                                .value,
-                                                                                    }
-                                                                                )
-                                                                            }
-                                                                            placeholder="0.00"
-                                                                            className="w-full rounded-lg border border-clinic-line py-1.5 pl-6 pr-2 text-right text-[13px] text-clinic-ink placeholder:text-slate-400 focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15"
-                                                                        />
-                                                                    </div>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            removeExtraCharge(
-                                                                                index
-                                                                            )
-                                                                        }
-                                                                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                                                                        aria-label="Remove extra charge"
-                                                                    >
-                                                                        <Trash2 className="h-4 w-4" />
-                                                                    </button>
-                                                                </div>
-                                                            )
-                                                        )}
-                                                    </div>
-                                                )}
                                             </div>
                                         );
                                     })}
@@ -1471,6 +1407,9 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                         </p>
                                     )}
                                 </div>
+                                <p className="mt-1 text-[12px] text-slate-400">
+                                    Need to add an extra charge? Use “Adjust bill”. Saved charges appear here.
+                                </p>
                             </div>
 
                             {/* Discount Input */}
@@ -1493,9 +1432,6 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                 <div className="flex justify-between text-slate-600">
                                     <span>
                                         Subtotal
-                                        {extraChargesTotal > 0
-                                            ? " (incl. extra charges)"
-                                            : ""}
                                     </span>
                                     <span className="font-semibold text-clinic-ink">
                                         ₱
@@ -1661,6 +1597,30 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                         key={group.key}
                                         className="rounded-xl border border-clinic-line"
                                     >
+                                        <div className="flex items-center justify-between gap-3 border-b border-clinic-line px-4 py-3">
+                                            <p className="text-[14px] font-semibold text-clinic-ink">
+                                                {group.name}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    addAdjustExtraCharge(group.key)
+                                                }
+                                                disabled={
+                                                    adjustProcessing ||
+                                                    ([...group.baseItems, ...group.extras].length >
+                                                        0 &&
+                                                        [...group.baseItems, ...group.extras].every(
+                                                            (item) => item.pendingDelete
+                                                        ))
+                                                }
+                                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-clinic-line bg-white px-2.5 py-1.5 text-[12px] font-semibold text-clinic-ink transition hover:border-clinic-blue hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                                Add charge
+                                            </button>
+                                        </div>
+
                                         {group.baseItems.length > 0 && (
                                             <div className="space-y-3 px-4 py-3.5">
                                                 {group.baseItems.map((item) =>
@@ -1681,6 +1641,96 @@ export default function BillingIndex({ bills = [], services = [] }) {
                                                             true
                                                         )
                                                     )}
+                                                </div>
+                                            </div>
+                                        )}
+                                        {adjustExtraCharges
+                                            .map((charge, index) => ({
+                                                charge,
+                                                index,
+                                            }))
+                                            .filter(
+                                                ({ charge }) =>
+                                                    String(charge.service_id) ===
+                                                    String(group.key)
+                                            ).length > 0 && (
+                                            <div className="border-t border-dashed border-slate-200 bg-[#fffdf9] px-4 py-3">
+                                                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#a5620d]">
+                                                    New extra charges
+                                                </p>
+                                                <div className="space-y-2">
+                                                    {adjustExtraCharges
+                                                        .map((charge, index) => ({
+                                                            charge,
+                                                            index,
+                                                        }))
+                                                        .filter(
+                                                            ({ charge }) =>
+                                                                String(
+                                                                    charge.service_id
+                                                                ) ===
+                                                                String(group.key)
+                                                        )
+                                                        .map(({ charge, index }) => (
+                                                            <div
+                                                                key={index}
+                                                                className="flex items-center gap-2"
+                                                            >
+                                                                <input
+                                                                    type="text"
+                                                                    value={charge.description}
+                                                                    disabled={adjustProcessing}
+                                                                    onChange={(e) =>
+                                                                        updateAdjustExtraCharge(
+                                                                            index,
+                                                                            {
+                                                                                description:
+                                                                                    e.target.value,
+                                                                            }
+                                                                        )
+                                                                    }
+                                                                    placeholder="Charge description"
+                                                                    maxLength={255}
+                                                                    className="min-w-0 flex-1 rounded-lg border border-clinic-line bg-white px-2.5 py-1.5 text-[13px] text-clinic-ink placeholder:text-slate-400 focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15 disabled:opacity-50"
+                                                                />
+                                                                <div className="relative w-28 shrink-0">
+                                                                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[12px] text-slate-400">
+                                                                        ₱
+                                                                    </span>
+                                                                    <input
+                                                                        type="number"
+                                                                        min="0"
+                                                                        step="0.01"
+                                                                        value={charge.amount}
+                                                                        disabled={adjustProcessing}
+                                                                        onChange={(e) =>
+                                                                            updateAdjustExtraCharge(
+                                                                                index,
+                                                                                {
+                                                                                    amount:
+                                                                                        e.target.value,
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                        placeholder="0.00"
+                                                                        className="w-full rounded-lg border border-clinic-line bg-white py-1.5 pl-6 pr-2 text-right text-[13px] text-clinic-ink placeholder:text-slate-400 focus:border-clinic-blue focus:outline-none focus:ring-2 focus:ring-clinic-blue/15 disabled:opacity-50"
+                                                                    />
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        removeAdjustExtraCharge(
+                                                                            index
+                                                                        )
+                                                                    }
+                                                                    disabled={adjustProcessing}
+                                                                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                                                                    aria-label="Remove extra charge"
+                                                                >
+                                                                    <Trash2 className="h-4 w-4" />
+                                                                </button>
+                                                            </div>
+                                                        ))}
                                                 </div>
                                             </div>
                                         )}

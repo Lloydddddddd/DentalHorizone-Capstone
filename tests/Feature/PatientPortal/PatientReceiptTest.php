@@ -75,7 +75,7 @@ class PatientReceiptTest extends TestCase
 
         $this->assertDatabaseCount('bill_receipts', 0);
 
-        $expectedNumber = 'DH-'.now()->year.'-'.str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT).'-P1';
+        $expectedNumber = 'DH-'.now()->year.'-'.str_pad((string) $bill->id, 6, '0', STR_PAD_LEFT);
 
         $this->actingAs($patient, 'patient')
             ->get($this->receiptUrl($bill, $paymentId))
